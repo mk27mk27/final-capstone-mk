@@ -206,7 +206,11 @@ Required secrets:
 - AZURE_BLOB_CONTAINER: trainer-prepared private container name.
 - AZURE_VM_MI_CLIENT_ID: client ID for the user-assigned managed identity attached to this VM.
 
-The deployment job uses the production GitHub environment. The trainer must configure federation for the exact repository/environment subject expected by GitHub Actions (commonly repo:mk27mk27/final-capstone-mk:environment:production), issuer https://token.actions.githubusercontent.com, audience api://AzureADTokenExchange, and least-privilege permissions. If the trainer has a different approved subject format, the workflow environment/subject must match it exactly.
+The deployment job uses the production GitHub environment. This repository was created after 15 July 2026, so GitHub's immutable default OIDC subject format applies. For the current repository identity (owner mk27mk27, owner ID 196591413, repository final-capstone-mk, repository ID 1514753337) and the workflow environment production, the expected subject is:
+
+    repo:mk27mk27@196591413/final-capstone-mk@1514753337:environment:production
+
+The trainer must verify the actual token subject for the workflow and configure the federated identity credential to match it exactly. The issuer is https://token.actions.githubusercontent.com and the recommended audience is api://AzureADTokenExchange. If the repository is renamed/transferred or the workflow environment changes, the trust subject must be reviewed and updated. See GitHub's immutable OIDC subject documentation.
 
 The GitHub workload identity needs permission to upload blobs to the prepared private container and invoke Run Command on the exact VM. The VM user-assigned identity needs read permission on the private release blobs. The trainer supplies these permissions. Do not create federated credentials, secrets containing client secrets, role assignments or storage keys.
 
