@@ -1,0 +1,293 @@
+---
+- name: Configure the RoomWise Azure VM
+  hosts: roomwise
+  become: true
+  gather_facts: true
+  pre_tasks:
+    - name: Confirm supported Ubuntu release
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "Ubuntu"
+          - ansible_distribution_major_version in ["22", "24"]
+        fail_msg: "This playbook is intended for Ubuntu 22.04 or 24.04 LTS."
+    - name: Confirm the encrypted Grafana password is loaded
+      ansible.builtin.assert:
+        that:
+          - vault_grafana_admin_password is defined
+          - vault_grafana_admin_password | length >= 24
+        fail_msg: "Create and encrypt ansible/group_vars/all/vault.yml before running this playbook."
+  tasks:
+    - name: Create APT keyring directory
+      ansible.builtin.file:
+        path: /etc/apt/keyrings
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+    - name: Download Grafana package signing key
+      ansible.builtin.get_url:
+        url: https://apt.grafana.com/gpg-full.key
+        dest: /etc/apt/keyrings/grafana.asc
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Update apt cache
+    - name: Add Grafana stable APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/grafana.asc] https://apt.grafana.com stable main"
+        filename: grafana
+        state: present
+      notify: Update apt cache
+    - name: Download Microsoft package signing key
+      ansible.builtin.get_url:
+        url: https://packages.microsoft.com/keys/microsoft.asc
+        dest: /etc/apt/keyrings/microsoft.asc
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Update apt cache
+    - name: Add Microsoft Azure CLI APT repository
+      ansible.builtin.apt_repository:
+        repo: "deb [arch=amd64 signed-by=/etc/apt/keyrings/microsoft.asc] https://packages.microsoft.com/repos/azure-cli/ {{ ansible_distribution_release }} main"
+        filename: azure-cli
+        state: present
+      notify: Update apt cache
+    - name: Install web, cloud and monitoring packages
+      ansible.builtin.apt:
+        name:
+          - nginx
+          - azure-cli
+          - unzip
+          - curl
+          - jq
+          - ca-certificates
+          - prometheus
+          - prometheus-node-exporter
+          - prometheus-blackbox-exporter
+          - grafana
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+    - name: Create RoomWise and monitoring directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ roomwise_root }}", owner: "root", group: "www-data", mode: "0755" }
+        - { path: "{{ roomwise_root }}/releases", owner: "root", group: "www-data", mode: "0755" }
+        - { path: "{{ roomwise_root }}/releases/bootstrap", owner: "root", group: "www-data", mode: "0755" }
+        - { path: "/etc/prometheus/rules", owner: "root", group: "prometheus", mode: "0750" }
+        - { path: "/etc/blackbox_exporter", owner: "root", group: "prometheus", mode: "0750" }
+        - { path: "/etc/systemd/system/prometheus.service.d", owner: "root", group: "root", mode: "0755" }
+        - { path: "/etc/systemd/system/prometheus-node-exporter.service.d", owner: "root", group: "root", mode: "0755" }
+        - { path: "/etc/systemd/system/prometheus-blackbox-exporter.service.d", owner: "root", group: "root", mode: "0755" }
+        - { path: "/etc/grafana/provisioning/datasources", owner: "root", group: "grafana", mode: "0755" }
+        - { path: "/etc/grafana/provisioning/dashboards", owner: "root", group: "grafana", mode: "0755" }
+        - { path: "/var/lib/grafana/dashboards", owner: "grafana", group: "grafana", mode: "0755" }
+        - { path: "/var/log/roomwise", owner: "root", group: "adm", mode: "0750" }
+        - { path: "/var/lib/prometheus", owner: "prometheus", group: "prometheus", mode: "0750" }
+    - name: Create a safe bootstrap page before the first release
+      ansible.builtin.copy:
+        dest: "{{ roomwise_root }}/releases/bootstrap/index.html"
+        owner: root
+        group: www-data
+        mode: "0644"
+        content: |
+          <!doctype html>
+          <html lang="en"><head><meta charset="utf-8"><title>RoomWise deployment pending</title></head>
+          <body><h1>RoomWise is waiting for its first approved release.</h1></body></html>
+    - name: Create bootstrap health endpoint
+      ansible.builtin.copy:
+        dest: "{{ roomwise_root }}/releases/bootstrap/health.json"
+        owner: root
+        group: www-data
+        mode: "0644"
+        content: '{"status":"ok","application":"RoomWise","state":"bootstrap"}'
+    - name: Create bootstrap version endpoint
+      ansible.builtin.copy:
+        dest: "{{ roomwise_root }}/releases/bootstrap/version.json"
+        owner: root
+        group: www-data
+        mode: "0644"
+        content: '{"version":"0.0.0","commit":"bootstrap"}'
+    - name: Check whether an active release link already exists
+      ansible.builtin.stat:
+        path: "{{ roomwise_root }}/current"
+        follow: false
+      register: roomwise_current_link
+    - name: Point Nginx to bootstrap only on a brand-new VM
+      ansible.builtin.file:
+        src: "{{ roomwise_root }}/releases/bootstrap"
+        dest: "{{ roomwise_root }}/current"
+        state: link
+        owner: root
+        group: www-data
+      when: not roomwise_current_link.stat.exists
+    - name: Configure Nginx for loopback-only application access
+      ansible.builtin.template:
+        src: templates/nginx-roomwise.conf.j2
+        dest: /etc/nginx/sites-available/roomwise
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart nginx
+    - name: Enable RoomWise Nginx site
+      ansible.builtin.file:
+        src: /etc/nginx/sites-available/roomwise
+        dest: /etc/nginx/sites-enabled/roomwise
+        state: link
+      notify: Restart nginx
+    - name: Remove the default Nginx site
+      ansible.builtin.file:
+        path: /etc/nginx/sites-enabled/default
+        state: absent
+      notify: Restart nginx
+    - name: Validate complete Nginx configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+    - name: Configure Blackbox Exporter probe
+      ansible.builtin.template:
+        src: templates/blackbox.yml.j2
+        dest: /etc/prometheus/blackbox.yml
+        owner: root
+        group: prometheus
+        mode: "0640"
+      notify: Restart blackbox exporter
+    - name: Configure Prometheus scrape jobs
+      ansible.builtin.template:
+        src: templates/prometheus.yml.j2
+        dest: /etc/prometheus/prometheus.yml
+        owner: root
+        group: prometheus
+        mode: "0640"
+      notify: Restart prometheus
+    - name: Configure Prometheus recording and alerting rules
+      ansible.builtin.template:
+        src: templates/prometheus.rules.yml.j2
+        dest: /etc/prometheus/rules/roomwise.rules.yml
+        owner: root
+        group: prometheus
+        mode: "0640"
+      notify: Restart prometheus
+    - name: Restrict Prometheus to loopback
+      ansible.builtin.template:
+        src: templates/prometheus.service.override.conf.j2
+        dest: /etc/systemd/system/prometheus.service.d/override.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart prometheus
+    - name: Restrict Node Exporter to loopback
+      ansible.builtin.template:
+        src: templates/node-exporter.service.override.conf.j2
+        dest: /etc/systemd/system/prometheus-node-exporter.service.d/override.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart node exporter
+    - name: Restrict Blackbox Exporter to loopback
+      ansible.builtin.template:
+        src: templates/blackbox-exporter.service.override.conf.j2
+        dest: /etc/systemd/system/prometheus-blackbox-exporter.service.d/override.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart blackbox exporter
+    - name: Configure Grafana loopback listener and local admin
+      ansible.builtin.template:
+        src: templates/grafana.ini.j2
+        dest: /etc/grafana/grafana.ini
+        owner: root
+        group: grafana
+        mode: "0640"
+      no_log: true
+      notify: Restart grafana
+    - name: Provision Prometheus as Grafana data source
+      ansible.builtin.template:
+        src: templates/grafana-datasource.yml.j2
+        dest: /etc/grafana/provisioning/datasources/roomwise-prometheus.yml
+        owner: root
+        group: grafana
+        mode: "0644"
+      notify: Restart grafana
+    - name: Provision the RoomWise dashboard provider
+      ansible.builtin.template:
+        src: templates/grafana-dashboard-provider.yml.j2
+        dest: /etc/grafana/provisioning/dashboards/roomwise.yml
+        owner: root
+        group: grafana
+        mode: "0644"
+      notify: Restart grafana
+    - name: Install the RoomWise SRE dashboard
+      ansible.builtin.copy:
+        src: ../monitoring/grafana/roomwise-sre-dashboard.json
+        dest: /var/lib/grafana/dashboards/roomwise-sre-dashboard.json
+        owner: grafana
+        group: grafana
+        mode: "0644"
+      notify: Restart grafana
+    - name: Apply service configuration changes
+      ansible.builtin.meta: flush_handlers
+    - name: Enable and start RoomWise services
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - nginx
+        - prometheus
+        - prometheus-node-exporter
+        - prometheus-blackbox-exporter
+        - grafana-server
+    - name: Verify the application health endpoint locally
+      ansible.builtin.uri:
+        url: http://127.0.0.1/health.json
+        status_code: 200
+    - name: Verify Prometheus readiness
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9090/-/ready
+        status_code: 200
+    - name: Verify Blackbox Exporter health
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9115/-/healthy
+        status_code: 200
+    - name: Verify Grafana API health
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+        status_code: 200
+  handlers:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+    - name: Restart nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        state: restarted
+    - name: Restart prometheus
+      ansible.builtin.systemd_service:
+        name: prometheus
+        state: restarted
+    - name: Restart node exporter
+      ansible.builtin.systemd_service:
+        name: prometheus-node-exporter
+        state: restarted
+    - name: Restart blackbox exporter
+      ansible.builtin.systemd_service:
+        name: prometheus-blackbox-exporter
+        state: restarted
+    - name: Restart grafana
+      ansible.builtin.systemd_service:
+        name: grafana-server
+        state: restarted
