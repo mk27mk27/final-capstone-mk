@@ -1,0 +1,30 @@
+flowchart LR
+  subgraph Client["Employee browser / private SSH client"]
+    Browser["Browser\nRoomWise UI + origin-local localStorage"]
+    Tunnel["SSH local forwards\n127.0.0.1:8080 -> VM:80\n127.0.0.1:3000 -> VM:3000"]
+    Browser --> Tunnel
+  end
+  subgraph Azure["Trainer-assigned Azure Resource Group"]
+    subgraph VM["Ubuntu RoomWise VM"]
+      Nginx["Nginx\n127.0.0.1:80"]
+      Release["/var/www/roomwise/current\nversioned static site"]
+      BrowserMetrics["Blackbox Exporter\n127.0.0.1:9115"]
+      Node["Node Exporter\n127.0.0.1:9100"]
+      Prom["Prometheus\n127.0.0.1:9090"]
+      Grafana["Grafana OSS\n127.0.0.1:3000"]
+      Nginx --> Release
+      BrowserMetrics --> Nginx
+      Prom --> BrowserMetrics
+      Prom --> Node
+      Grafana --> Prom
+    end
+    Blob["Trainer-prepared private Blob container"]
+    MI["Trainer-provided VM Managed Identity"]
+    Blob -->|ZIP + SHA-256 read| MI
+    MI -->|download via Azure CLI| VM
+  end
+  GH["GitHub Actions\nPR validation + package\nOIDC deploy on approved master push"]
+  GH -->|ZIP + checksum upload; VM Run Command| Blob
+  GH -->|trainer-authorized command| VM
+  Tunnel --> Nginx
+  Tunnel --> Grafana

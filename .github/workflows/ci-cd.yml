@@ -50,6 +50,8 @@ jobs:
           done
           test "$READY" = true
           curl --fail --silent http://127.0.0.1:8765/ >/dev/null
+          curl --fail --silent http://127.0.0.1:8765/logic.js | grep -q "RoomWise"
+          curl --fail --silent http://127.0.0.1:8765/app.js | grep -q "booking-form"
           curl --fail --silent http://127.0.0.1:8765/health.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status") == "ok" and d.get("application") == "RoomWise"'
           curl --fail --silent http://127.0.0.1:8765/version.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "version" in d and "commit" in d'
       - name: Package the web root and checksum

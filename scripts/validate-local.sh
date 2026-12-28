@@ -24,6 +24,8 @@ for attempt in $(seq 1 20); do
 done
 if [[ "$READY" != "true" ]]; then cat /tmp/roomwise-http-smoke.log; echo "Local HTTP server did not become ready."; exit 1; fi
 curl --fail --silent "http://127.0.0.1:$PORT/" >/dev/null
+curl --fail --silent "http://127.0.0.1:$PORT/logic.js" | grep -q "RoomWise"
+curl --fail --silent "http://127.0.0.1:$PORT/app.js" | grep -q "booking-form"
 curl --fail --silent "http://127.0.0.1:$PORT/health.json" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status") == "ok" and d.get("application") == "RoomWise"'
 curl --fail --silent "http://127.0.0.1:$PORT/version.json" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "version" in d and "commit" in d'
 echo "PASS: tests, syntax checks, homepage, health.json and version.json."
