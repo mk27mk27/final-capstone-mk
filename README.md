@@ -37,9 +37,9 @@ This repository contains the RoomWise V1 static meeting-room reservation applica
 4. Configure terraform/terraform.tfvars with the approved subscription ID, your SSH source CIDR and your SSH public-key path. Other reference values are prefilled.
 5. Review the Terraform plan, get required trainer approval, apply, and confirm a second plan has no unexpected changes.
 6. Give the created managed identity principal ID to the trainer and obtain Storage Blob Data Reader on the private release container. Obtain the trainer-created OIDC app details and confirm its permissions.
-7. Configure Ansible inventory and an encrypted Ansible Vault password; run the playbook twice and check the second run for idempotency.
-8. Configure the GitHub production environment and secrets. Leave ENABLE_ROOMWISE_DEPLOYMENT unset/false until trainer authorization is confirmed.
-9. Verify CI on a pull request. After V1 is deployed, validate health/version endpoints, the SRE dashboard, alerts, the controlled outage and rollback rehearsal.
+7. Run Ansible manually from the private Linux control VM against the RoomWise Azure VM. Capture connectivity, provisioning, idempotency and service-verification evidence; see `ansible/README.md`.
+8. Configure the GitHub production environment and Azure OIDC secrets. Leave ENABLE_ROOMWISE_DEPLOYMENT unset/false until trainer authorization is confirmed.
+9. Verify CI on a pull request. After manual Ansible provisioning, run the CD workflow to deploy V1; validate health/version endpoints, the SRE dashboard, alerts, the controlled outage and rollback rehearsal.
 10. Implement V2 on a feature branch only after V1 evidence is captured; use docs/v2-change-guide.md.
 
 The detailed step-by-step guide is docs/implementation-runbook.md.
@@ -56,7 +56,7 @@ The detailed step-by-step guide is docs/implementation-runbook.md.
 
 ## Branch convention
 
-The repository uses master as its default branch. The workflow and branch-protection instructions target master. The current infrastructure update is on feature/central-india-managed-identity; review and merge it into master before applying the updated reference configuration.
+The repository uses `main` as its deployment branch and `development` for ongoing work. Pull requests into `main` run CI validation and packaging. Pushes to `main` and manual dispatch can run Azure deployment and post-deployment verification when `ENABLE_ROOMWISE_DEPLOYMENT` is set to `true`.
 
 ## Useful commands
 
