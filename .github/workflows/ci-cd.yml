@@ -206,6 +206,7 @@ jobs:
   stage-5-verify:
     name: "CD - Stage 5 - Post-Deployment Verification"
     needs:
+      - stage-2-package
       - stage-4-deploy
     runs-on: ubuntu-latest
     environment: production
@@ -228,7 +229,7 @@ jobs:
         run: |
           set -Eeuo pipefail
           az vm run-command invoke --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "
-              set -Eeuo pipefail
+              set -eu
 
               for service in nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server; do
                 systemctl is-active --quiet \"\$service\" || {
