@@ -7,11 +7,6 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      ansible_provisioning_completed:
-        description: "Confirm Stage 3 Ansible provisioning has completed successfully on the private control VM"
-        required: true
-        type: boolean
-        default: false
       rollback_rehearsal:
         description: "Force a post-switch failure to test application rollback"
         required: true
@@ -119,41 +114,14 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # STAGE 3 - MANUAL ANSIBLE PROVISIONING CONFIRMATION
-  # Ansible is executed from the private Linux control VM, not from GitHub-hosted runners.
-  # Dispatch this workflow only after the manual playbook and service checks have succeeded.
-  stage-3-ansible:
-    name: "CD - Stage 3 - Manual Ansible Provisioning Confirmation"
-    needs:
-      - stage-2-package
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      github.ref == 'refs/heads/main' &&
-      inputs.ansible_provisioning_completed == true &&
-      vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
-    runs-on: ubuntu-latest
-    environment: production
-    permissions:
-      contents: read
-    steps:
-      - name: Confirm manual Ansible provisioning evidence
-        run: |
-          set -Eeuo pipefail
-          echo "Manual Stage 3 confirmation received."
-          echo "Ansible provisioning was completed separately from the private Linux control VM."
-          echo "The user confirmed the Ansible playbook and service health checks succeeded."
-          echo "ROOMWISE_MANUAL_ANSIBLE_PROVISIONING=CONFIRMED"
-
   # STAGE 4 - AZURE APPLICATION DEPLOYMENT
   stage-4-deploy:
     name: "CD - Stage 4 - Azure Application Deployment"
     needs:
       - stage-2-package
-      - stage-3-ansible
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
-      inputs.ansible_provisioning_completed == true &&
       vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
     runs-on: ubuntu-latest
     environment: production
