@@ -77,7 +77,7 @@
       },
       "targets": [
         {
-          "expr": "roomwise:availability:ratio_5m * 100",
+          "expr": "max(roomwise:availability:ratio_5m) * 100",
           "legendFormat": "Availability (5m)",
           "refId": "A"
         }
@@ -211,7 +211,7 @@
       },
       "targets": [
         {
-          "expr": "roomwise:availability:ratio_24h * 100",
+          "expr": "max(roomwise:availability:ratio_24h) * 100",
           "legendFormat": "Availability (24h)",
           "refId": "A"
         }
@@ -256,7 +256,7 @@
       },
       "targets": [
         {
-          "expr": "roomwise:error_budget:remaining_ratio_24h",
+          "expr": "max(roomwise:error_budget:remaining_ratio_24h)",
           "legendFormat": "Remaining of 1% budget",
           "refId": "A"
         }
