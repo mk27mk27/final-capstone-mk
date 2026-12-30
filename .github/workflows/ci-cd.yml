@@ -7,6 +7,11 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      ansible_provisioning_completed:
+        description: "Confirm Stage 3 Ansible provisioning has completed successfully on the private control VM"
+        required: true
+        type: boolean
+        default: false
       rollback_rehearsal:
         description: "Force a post-switch failure to test application rollback"
         required: true
@@ -114,121 +119,31 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # STAGE 3 - ANSIBLE INFRASTRUCTURE AND MONITORING PROVISIONING
+  # STAGE 3 - MANUAL ANSIBLE PROVISIONING CONFIRMATION
+  # Ansible is executed from the private Linux control VM, not from GitHub-hosted runners.
+  # Dispatch this workflow only after the manual playbook and service checks have succeeded.
   stage-3-ansible:
-    name: "CD - Stage 3 - Ansible Provisioning"
+    name: "CD - Stage 3 - Manual Ansible Provisioning Confirmation"
     needs:
       - stage-2-package
     if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      inputs.ansible_provisioning_completed == true &&
       vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
-      id-token: write
     steps:
-      - name: Checkout infrastructure configuration
-        uses: actions/checkout@v7
-
-      - name: Set up Python and Ansible
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Install Ansible Core and Azure CLI
+      - name: Confirm manual Ansible provisioning evidence
         run: |
           set -Eeuo pipefail
-          python -m pip install --upgrade ansible-core
-          curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
+          echo "Manual Stage 3 confirmation received."
+          echo "Ansible provisioning was completed separately from the private Linux control VM."
+          echo "The user confirmed the Ansible playbook and service health checks succeeded."
+          echo "ROOMWISE_MANUAL_ANSIBLE_PROVISIONING=CONFIRMED"
 
-      - name: Authenticate to Azure using OIDC
-        uses: azure/login@v3
-        with:
-          client-id: ${{ secrets.AZURE_CLIENT_ID }}
-          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
-          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Prepare encrypted Ansible Vault
-        env:
-          VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
-          GRAFANA_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          for name in VAULT_PASSWORD GRAFANA_PASSWORD; do
-            if [[ -z "${!name:-}" ]]; then
-              echo "::error::Required production environment secret $name is missing."
-              exit 1
-            fi
-          done
-
-          install -d -m 0700 ansible/group_vars/all
-          printf 'vault_grafana_admin_password: "%s"\\n' "$GRAFANA_PASSWORD" > ansible/group_vars/all/vault.yml
-          printf '%s' "$VAULT_PASSWORD" > "$RUNNER_TEMP/roomwise-vault-password"
-          chmod 0600 "$RUNNER_TEMP/roomwise-vault-password"
-          ansible-vault encrypt ansible/group_vars/all/vault.yml --vault-password-file "$RUNNER_TEMP/roomwise-vault-password"
-
-      - name: Validate Ansible playbook
-        run: |
-          set -Eeuo pipefail
-          ansible-playbook -i localhost, -c local ansible/site.yml --syntax-check --vault-password-file "$RUNNER_TEMP/roomwise-vault-password"
-
-      - name: Apply Ansible configuration through Azure Run Command
-        env:
-          AZURE_VM_RESOURCE_ID: ${{ secrets.AZURE_VM_RESOURCE_ID }}
-          VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
-          GRAFANA_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          test -n "$AZURE_VM_RESOURCE_ID"
-
-          # Transfer only the infrastructure bundle; credentials are injected
-          # into the VM command at runtime and never committed to the repository.
-          tar -czf "$RUNNER_TEMP/roomwise-ansible.tar.gz" ansible monitoring/grafana
-          base64 -w0 "$RUNNER_TEMP/roomwise-ansible.tar.gz" > "$RUNNER_TEMP/roomwise-ansible.b64"
-
-          python3 - "$RUNNER_TEMP/roomwise-ansible.b64" "$RUNNER_TEMP/run-ansible.sh" "$VAULT_PASSWORD" "$GRAFANA_PASSWORD" <<'PY'
-          import base64, pathlib, shlex, sys
-          payload = pathlib.Path(sys.argv[1]).read_text().strip()
-          vault, grafana = sys.argv[3], sys.argv[4]
-          # The payload is chunked so the Run Command script remains bounded.
-          chunks = [payload[i:i+8000] for i in range(0, len(payload), 8000)]
-          lines = [
-              "set -Eeuo pipefail",
-              "WORK=/var/tmp/roomwise-ansible-stage3",
-              'install -d -m 0700 "$WORK"',
-              ': > "$WORK/bundle.b64"',
-          ]
-          lines += [f"printf '%s' {shlex.quote(chunk)} >> \"$WORK/bundle.b64\"" for chunk in chunks]
-          lines += [
-              'base64 -d "$WORK/bundle.b64" | tar -xz -C "$WORK"',
-              "python3 -m pip install --upgrade ansible-core",
-              'install -d -m 0700 "$WORK/ansible/group_vars/all"',
-              "printf '%s\\n' " + shlex.quote("vault_grafana_admin_password: " + shlex.quote(grafana)) + ' > "$WORK/ansible/group_vars/all/vault.yml"',
-              "printf '%s' " + shlex.quote(vault) + ' > "$WORK/vault-password"',
-              'chmod 0600 "$WORK/vault-password" "$WORK/ansible/group_vars/all/vault.yml"',
-              'cd "$WORK"',
-              "ansible-playbook -i localhost, -c local ansible/site.yml --syntax-check --vault-password-file \"$WORK/vault-password\"",
-              "ansible-playbook -i localhost, -c local ansible/site.yml --vault-password-file \"$WORK/vault-password\"",
-              "echo ROOMWISE_ANSIBLE_PROVISIONING=SUCCESS",
-          ]
-          pathlib.Path(sys.argv[2]).write_text("\n".join(lines) + "\n")
-          PY
-
-          az vm run-command invoke --ids "$AZURE_VM_RESOURCE_ID" \
-            --command-id RunShellScript \
-            --scripts "$(cat "$RUNNER_TEMP/run-ansible.sh")" \
-            --output json > "$RUNNER_TEMP/roomwise-stage3-result.json"
-          cat "$RUNNER_TEMP/roomwise-stage3-result.json"
-          grep -q 'ROOMWISE_ANSIBLE_PROVISIONING=SUCCESS' "$RUNNER_TEMP/roomwise-stage3-result.json"
-
-      - name: Remove temporary credentials
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/roomwise-vault-password" "$RUNNER_TEMP/roomwise-ansible.tar.gz" "$RUNNER_TEMP/roomwise-ansible.b64" "$RUNNER_TEMP/run-ansible.sh"
-          rm -f ansible/group_vars/all/vault.yml
-          
   # STAGE 4 - AZURE APPLICATION DEPLOYMENT
   stage-4-deploy:
     name: "CD - Stage 4 - Azure Application Deployment"
@@ -236,8 +151,9 @@ jobs:
       - stage-2-package
       - stage-3-ansible
     if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' &&
+      inputs.ansible_provisioning_completed == true &&
       vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
     runs-on: ubuntu-latest
     environment: production
