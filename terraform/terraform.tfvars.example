@@ -1,0 +1,35 @@
+# RoomWise Azure settings based on the reference Capstone_RoomWise Terraform design.
+# Resource group and region are fixed for this lab. Replace the subscription ID. Recheck the SSH CIDR if the control VM's public egress IP changes.
+# Verify VNet/subnet CIDRs do not overlap with existing lab networks before applying.
+# Never commit terraform.tfvars, state, plans, private keys or credentials.
+
+subscription_id       = "REPLACE_WITH_YOUR_TRAINER_APPROVED_SUBSCRIPTION_ID"
+resource_group_name   = "RG-Birlasoft17"
+location              = "centralindia"
+
+naming_prefix         = "roomwise-birlasoft17"
+vnet_name             = "roomwise-birlasoft17-vnet"
+vnet_address_space    = ["10.10.0.0/16"]
+subnet_name           = "roomwise-birlasoft17-subnet"
+subnet_address_prefix = "10.10.1.0/24"
+
+nsg_name              = "roomwise-birlasoft17-nsg"
+nic_name              = "roomwise-birlasoft17-nic"
+public_ip_name        = "roomwise-birlasoft17-pip"
+vm_name               = "roomwise-birlasoft17-vm"
+
+vm_size               = "Standard_B2ls_v2"
+os_disk_type          = "StandardSSD_LRS"
+os_disk_size_gb       = 64
+admin_username        = "azureuser"
+ssh_public_key_path   = "~/.ssh/RoomWise.pub"
+ssh_allowed_cidr      = "103.178.166.130/32"
+
+vm_managed_identity_name = "roomwise-birlasoft17-uami"
+
+tags = {
+  project     = "roomwise"
+  environment = "capstone"
+  team        = "birlasoft17"
+  managed_by  = "terraform"
+}
