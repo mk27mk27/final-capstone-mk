@@ -231,7 +231,7 @@ jobs:
           az vm run-command invoke --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "
               set -eu
 
-              for service in nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server; do
+              for service in nginx prometheus prometheus-alertmanager mailpit prometheus-node-exporter prometheus-blackbox-exporter grafana-server; do
                 systemctl is-active --quiet \"\$service\" || {
                   echo \"SERVICE_FAILED=\$service\"
                   exit 1
@@ -246,6 +246,12 @@ jobs:
                 python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get(\"version\")==sys.argv[1] and d.get(\"commit\")==sys.argv[2]' \"$EXPECTED_VERSION\" \"$EXPECTED_COMMIT\"
 
               curl --fail --silent http://127.0.0.1:9090/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:9093/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:8025/ >/dev/null
+              curl --fail --silent http://127.0.0.1:8026/metrics >/dev/null
+              curl --fail --silent http://127.0.0.1:9093/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:8025/ >/dev/null
+              curl --fail --silent http://127.0.0.1:8026/metrics >/dev/null
               curl --fail --silent http://127.0.0.1:9115/-/healthy >/dev/null
               curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null
 

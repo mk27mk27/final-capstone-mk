@@ -108,7 +108,7 @@ Review the second play recap. It should report no unexpected changes.
 From the control VM, use Ansible to verify the managed services:
 
 ```bash
-ansible roomwise -i inventory/hosts.ini -b -m command -a 'systemctl is-active nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server'
+ansible roomwise -i inventory/hosts.ini -b -m command -a 'systemctl is-active nginx prometheus prometheus-alertmanager mailpit prometheus-node-exporter prometheus-blackbox-exporter grafana-server'
 ```
 
 Check local service endpoints on the target VM:
@@ -152,3 +152,34 @@ The playbook installs and configures:
 - Grafana OSS
 
 Nginx and monitoring endpoints bind to loopback. Do not add public NSG rules for ports 80, 3000, 9090, 9100 or 9115. Access monitoring interfaces through the approved SSH tunnel path.
+
+
+## Alert email flow: Prometheus, Alertmanager and Mailpit
+
+Prometheus evaluates alert rules and sends firing/resolved alerts to Alertmanager. Alertmanager sends SMTP messages to Mailpit on loopback. Mailpit stores those messages for inspection; it is a test inbox and does **not** forward alerts to Gmail, Outlook or any real mailbox.
+
+| Service | Loopback endpoint | Purpose |
+|---|---|---|
+| Prometheus | `127.0.0.1:9090` | Metrics and rule evaluation |
+| Alertmanager | `127.0.0.1:9093` | Alert grouping and SMTP notification |
+| Mailpit SMTP | `127.0.0.1:1025` | Alertmanager SMTP destination |
+| Mailpit UI | `127.0.0.1:8025` | View captured alert emails |
+| Mailpit metrics | `127.0.0.1:8026/metrics` | Mailpit telemetry |
+| Grafana | `127.0.0.1:3000` | SRE dashboard |
+
+The recipient defaults to `sre-team@roomwise.local`. This is a test inbox address label, not a real mailbox. SMTP is unauthenticated because the listener is restricted to loopback on this isolated VM.
+
+### Open the Mailpit inbox securely
+
+From a machine with SSH access to the Azure VM:
+
+```bash
+ssh -i ~/.ssh/RoomWise -L 8025:127.0.0.1:8025 -L 3000:127.0.0.1:3000 azureuser@YOUR_VM_PUBLIC_IP
+```
+
+Open `http://127.0.0.1:8025` for Mailpit and `http://127.0.0.1:3000` for Grafana. Do not expose ports 1025, 8025, 8026 or 9093 through the Azure NSG.
+
+### Test the alert path
+
+After provisioning, briefly stop Nginx during a controlled test window. Wait for the configured alert duration, inspect Mailpit for the firing notification, start Nginx again, and confirm the resolved notification. Do not do this during a live demonstration or when availability is required.
+

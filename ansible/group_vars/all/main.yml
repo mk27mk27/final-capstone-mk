@@ -4,3 +4,8 @@ grafana_admin_password: "{{ vault_grafana_admin_password }}"
 prometheus_scrape_interval: 15s
 prometheus_evaluation_interval: 15s
 prometheus_retention_time: 15d
+
+# Alert email is captured locally by Mailpit; it is not sent to a real mailbox.
+mailpit_version: v1.35.1
+alert_email_to: sre-team@roomwise.local
+alert_email_from: roomwise-alerts@localhost

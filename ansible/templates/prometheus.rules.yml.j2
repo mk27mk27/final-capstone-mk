@@ -46,3 +46,20 @@ groups:
         annotations:
           summary: "Node Exporter is unavailable"
           description: "The host metrics exporter cannot be scraped."
+
+      - alert: RoomWiseMailpitDown
+        expr: up{job="mailpit"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mailpit metrics endpoint is unavailable"
+          description: "Alert email capture and Mailpit metrics are unavailable."
+      - alert: RoomWiseAlertmanagerDown
+        expr: up{job="alertmanager"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alertmanager is unavailable"
+          description: "Prometheus cannot scrape Alertmanager; email notifications may not be delivered."
