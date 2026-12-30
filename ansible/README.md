@@ -1,6 +1,6 @@
 # RoomWise Ansible host configuration
 
-Ansible configures the RoomWise Azure target VM. Stage 3 runs Ansible from a GitHub-hosted Ubuntu runner over SSH. A manual run from the private Linux control VM is also documented below for maintenance and recovery.
+Ansible configures the RoomWise Azure target VM. Stage 3 Ansible provisioning is executed manually from the private Linux control VM over SSH. GitHub Actions does not attempt SSH or run Ansible against the VM.
 
 ## CI/CD workflow boundary
 
@@ -8,13 +8,13 @@ The GitHub Actions workflow contains five ordered stages:
 
 1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
 2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
-3. **CD Stage 3 – Ansible Provisioning:** configures Nginx, Prometheus, Alertmanager, Mailpit, exporters and Grafana.
+3. **CD Stage 3 – Manual Ansible Provisioning Confirmation:** after the operator runs Ansible from the private Linux control VM and verifies the services, a manual workflow dispatch records confirmation before deployment.
 4. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
 5. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
-Stage 3 runs for pushes to main or manual dispatch when repository variable ENABLE_ROOMWISE_DEPLOYMENT is true. Pull requests run Stages 1 and 2 only. Stage 4 waits for Stage 3; Stage 5 waits for Stage 4.
+Stage 3 is a confirmation gate, not an Ansible execution job. To deploy, first complete the manual Ansible playbook and service checks from the private control VM, then dispatch the workflow on `main` with `ansible_provisioning_completed` set to `true`. Stage 4 waits for this confirmation; Stage 5 waits for Stage 4. Pushes and pull requests run CI Stages 1 and 2 only.
 
-Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch run CD Stages 3–5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 3 depends on successful Stage 2 packaging; Stage 4 depends on successful Stage 3 provisioning; Stage 5 depends on successful Stage 4 deployment.
+Pull requests and ordinary pushes run CI Stages 1 and 2 only. A manual workflow dispatch on `main` can continue to CD Stages 3–5 when `ENABLE_ROOMWISE_DEPLOYMENT` is `true` and the operator explicitly confirms that manual Ansible provisioning has succeeded. Stage 3 is only a confirmation gate; it does not execute Ansible.
 
 ## Manual Ansible execution from the private control VM
 
@@ -184,15 +184,3 @@ Open `http://127.0.0.1:8025` for Mailpit and `http://127.0.0.1:3000` for Grafana
 
 After provisioning, briefly stop Nginx during a controlled test window. Wait for the configured alert duration, inspect Mailpit for the firing notification, start Nginx again, and confirm the resolved notification. Do not do this during a live demonstration or when availability is required.
 
-### GitHub production environment secrets for Stage 3
-
-Configure these secrets in the repository's `production` environment:
-
-- `AZURE_VM_PUBLIC_IP`
-- `AZURE_VM_SSH_USER`
-- `ANSIBLE_SSH_PRIVATE_KEY`
-- `ANSIBLE_KNOWN_HOSTS` (verified host key entry)
-- `ANSIBLE_VAULT_PASSWORD`
-- `GRAFANA_ADMIN_PASSWORD`
-
-The workflow creates inventory and the encrypted Vault file only in the runner workspace and removes temporary credentials after the playbook. Never commit private keys, generated inventory or an unencrypted Vault file.
