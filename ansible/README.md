@@ -1,19 +1,19 @@
 # RoomWise Ansible host configuration
 
-Ansible is run manually from the private Linux control VM. It connects over SSH to the RoomWise Azure target VM and configures the web server and monitoring stack. Ansible is no longer a GitHub Actions job.
+Ansible is executed manually from the private Linux control VM over SSH to configure the RoomWise Azure VM. It is not a GitHub Actions stage and is not run by a GitHub-hosted runner.
 
 ## CI/CD workflow boundary
 
-The GitHub Actions workflow retains five stages. Stage 3 is a manual confirmation gate; it does not execute Ansible. The other stages run as GitHub Actions jobs:
+The GitHub Actions workflow contains four automated stages:
 
 1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
 2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
 3. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
 4. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
-Run Ansible manually from the private control VM and verify the target services first. Then dispatch the workflow on `main` and set `ansible_provisioning_completed` to `true`. Stage 3 records that explicit confirmation and gates Stage 4. It does not execute Ansible or connect to the VM.
+Stage 3 is intentionally outside GitHub Actions. Complete Ansible provisioning manually from the private control VM before starting a production deployment.
 
-Pull requests and ordinary pushes run CI Stages 1 and 2 only. A manual workflow dispatch on `main` can run Stages 3–5 when `ENABLE_ROOMWISE_DEPLOYMENT` is `true` and `ansible_provisioning_completed` is checked. Stage 4 depends on Stage 3 confirmation; Stage 5 depends on successful Stage 4 deployment.
+Pull requests and pushes to `main` run Stages 1 and 2. Stages 4 and 5 run only when the workflow is manually dispatched on `main` and repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment. There is no Stage 3 job or Stage 3 confirmation input.
 
 ## Manual Ansible execution from the private control VM
 
