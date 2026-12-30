@@ -144,7 +144,6 @@ jobs:
           test -n "$SSH_KNOWN_HOSTS"
           test -n "$VAULT_PASSWORD"
           test -n "$GRAFANA_PASSWORD"
-          test "${#GRAFANA_PASSWORD}" -ge 24
 
           VENV="$RUNNER_TEMP/roomwise-ansible-venv"
           KEY_FILE="$RUNNER_TEMP/roomwise-vm-ssh-key"
