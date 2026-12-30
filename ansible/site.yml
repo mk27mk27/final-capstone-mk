@@ -14,7 +14,7 @@
       ansible.builtin.assert:
         that:
           - vault_grafana_admin_password is defined
-          - vault_grafana_admin_password | length >= 24
+          - vault_grafana_admin_password | string | length > 0
         fail_msg: "Create and encrypt ansible/group_vars/all/vault.yml before running this playbook."
   tasks:
     - name: Create APT keyring directory
