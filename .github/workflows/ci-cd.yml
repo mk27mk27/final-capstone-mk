@@ -119,10 +119,6 @@ jobs:
     name: "CD - Stage 4 - Azure Application Deployment"
     needs:
       - stage-2-package
-    if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' &&
-      vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
     runs-on: ubuntu-latest
     environment: production
     permissions:
@@ -208,6 +204,7 @@ jobs:
     needs:
       - stage-2-package
       - stage-4-deploy
+    if: always() && needs.stage-2-package.result == 'success'
     runs-on: ubuntu-latest
     environment: production
     permissions:
