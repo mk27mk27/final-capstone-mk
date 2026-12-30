@@ -1,57 +1,144 @@
 # RoomWise Ansible host configuration
 
-Ansible is the configuration-management stage of the RoomWise five-stage GitHub Actions pipeline.
+Ansible is run manually from the private Linux control VM. It connects over SSH to the RoomWise Azure target VM and configures the web server and monitoring stack. Ansible is no longer a GitHub Actions job.
 
-## Automated CI/CD execution
+## CI/CD workflow boundary
 
-Stage 3 (Ansible Provisioning) runs on a GitHub-hosted `ubuntu-latest` runner. No self-hosted GitHub Actions runner or custom runner label is required.
+The GitHub Actions workflow contains four automated jobs:
 
-The GitHub-hosted runner connects to the RoomWise Azure VM over SSH. The VM's Network Security Group must permit TCP/22 from the GitHub-hosted runner's source IP ranges. GitHub-hosted runner IP ranges can change; use the published GitHub Actions IP ranges and restrict access as tightly as your environment permits. Do not expose SSH to `0.0.0.0/0`. If your security policy does not permit GitHub-hosted runner IP ranges, use an Azure-native deployment method instead of opening SSH broadly.
+1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
+2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
+3. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
+4. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
-Configure the following secrets in GitHub > Settings > Environments > production:
+The Ansible provisioning step is a documented manual infrastructure/configuration activity performed from the private control VM before the CD deployment is triggered. Its terminal output, connectivity check and service checks are retained as project evidence. The stage numbers are retained to match the capstone implementation sequence; Stage 3 is not an automated GitHub Actions job.
 
-| Secret | Purpose |
-|---|---|
-| `AZURE_VM_PUBLIC_IP` | Public IP of the RoomWise Azure VM |
-| `AZURE_VM_SSH_USER` | VM SSH username |
-| `ANSIBLE_SSH_PRIVATE_KEY` | Private key matching the VM's authorized SSH public key |
-| `ANSIBLE_KNOWN_HOSTS` | Verified SSH host-key line for the VM |
-| `ANSIBLE_VAULT_PASSWORD` | Password used to encrypt the generated Ansible Vault file |
-| `GRAFANA_ADMIN_PASSWORD` | Grafana administrator password; use at least 24 characters |
+Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch can run CD Stages 4 and 5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment.
 
-The workflow installs Ansible Core in a temporary Python virtual environment, generates a temporary inventory and encrypted `ansible/group_vars/all/vault.yml` at runtime, and removes temporary key, inventory, vault password and generated vault file when the provisioning step exits. Do not commit private keys, plaintext vault files or passwords.
+## Manual Ansible execution from the private control VM
 
-Set repository variable `ENABLE_ROOMWISE_DEPLOYMENT` to `true` only when the production environment secrets and VM SSH access are ready. The production pipeline then executes these five stages in order:
+Run these commands on the private Linux VM that you use as your control machine, from the cloned repository root. The target is the RoomWise Azure VM, not the control VM itself.
 
-1. CI validation and application tests.
-2. Build, package and checksum.
-3. Ansible server provisioning.
-4. Azure Blob upload and VM application deployment.
-5. Post-deployment application and monitoring verification.
+### 1. Install Ansible Core
 
-Pull requests run validation and packaging only. They do not provision or deploy production resources.
+```bash
+cd ansible
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install ansible-core
+ansible --version
+```
 
-## Manual Ansible execution
+### 2. Configure the target inventory
 
-For manual maintenance from the private control VM:
+```bash
+cp inventory/hosts.ini.example inventory/hosts.ini
+```
 
-1. Install Ansible Core.
-2. Copy `inventory/hosts.ini.example` to `inventory/hosts.ini` and set the VM public IP, SSH username and private key path.
-3. Copy `group_vars/all/vault.yml.example` to `group_vars/all/vault.yml`, replace the placeholder with a strong Grafana password, and encrypt it:
+Edit `inventory/hosts.ini` and confirm these values:
 
-       ansible-vault encrypt group_vars/all/vault.yml
+- `ansible_host`: RoomWise Azure VM public IP.
+- `ansible_user`: `azureuser`.
+- `ansible_ssh_private_key_file`: `~/.ssh/RoomWise`.
+- `ansible_python_interpreter`: `/usr/bin/python3`.
 
-4. Verify connectivity and syntax:
+Example:
 
-       ansible-inventory --graph
-       ansible roomwise -m ping
-       ansible-playbook site.yml --syntax-check
+```ini
+[roomwise]
+roomwise-vm ansible_host=20.235.107.97 ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/RoomWise ansible_python_interpreter=/usr/bin/python3
+```
 
-5. Run the playbook:
+Confirm SSH access before running Ansible:
 
-       ansible-playbook site.yml --ask-vault-pass
+```bash
+ssh -i ~/.ssh/RoomWise -o IdentitiesOnly=yes azureuser@20.235.107.97
+```
 
-The second stable playbook run should show no unexpected changes. Capture the Ansible play recap as project evidence.
+Exit the SSH session, then test Ansible connectivity:
+
+```bash
+ansible roomwise -i inventory/hosts.ini -m ping
+```
+
+Expected result includes `"ping": "pong"`.
+
+### 3. Create and encrypt the Grafana credential
+
+For this temporary lab configuration, both the Ansible Vault password and Grafana administrator password are `admin`. Do not reuse these credentials outside the isolated lab.
+
+Create the Vault password file with restricted permissions:
+
+```bash
+umask 077
+printf '%s' 'admin' > /tmp/roomwise-vault-password
+```
+
+Create the Ansible variable file and encrypt it immediately:
+
+```bash
+mkdir -p group_vars/all
+cat > group_vars/all/vault.yml <<'EOF'
+vault_grafana_admin_password: "admin"
+EOF
+
+ansible-vault encrypt group_vars/all/vault.yml --vault-password-file /tmp/roomwise-vault-password
+```
+
+The plaintext value is encrypted in `group_vars/all/vault.yml`. Do not commit an unencrypted Vault file or the temporary password file.
+
+### 4. Validate and run the playbook
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --syntax-check
+ansible-playbook -i inventory/hosts.ini site.yml --vault-password-file /tmp/roomwise-vault-password
+```
+
+Run it a second time to demonstrate idempotency:
+
+```bash
+ansible-playbook -i inventory/hosts.ini site.yml --vault-password-file /tmp/roomwise-vault-password
+```
+
+Review the second play recap. It should report no unexpected changes.
+
+### 5. Verify services on the Azure target
+
+From the control VM, use Ansible to verify the managed services:
+
+```bash
+ansible roomwise -i inventory/hosts.ini -b -m command -a 'systemctl is-active nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server'
+```
+
+Check local service endpoints on the target VM:
+
+```bash
+ansible roomwise -i inventory/hosts.ini -b -m shell -a 'curl -fsS http://127.0.0.1/health.json && curl -fsS http://127.0.0.1:9090/-/ready && curl -fsS http://127.0.0.1:9115/-/healthy && curl -fsS http://127.0.0.1:3000/api/health'
+```
+
+Grafana uses the administrator username `admin` and the lab password `admin`. The playbook configures Grafana from the encrypted Vault variable.
+
+When finished, remove the temporary Vault password file:
+
+```bash
+rm -f /tmp/roomwise-vault-password
+```
+
+Keep `group_vars/all/vault.yml` encrypted if retained for repeat runs. Keep `inventory/hosts.ini` and all secrets out of Git.
+
+## Evidence to capture
+
+Capture these screenshots for the capstone report:
+
+1. **Ansible environment:** `ansible --version` from the private control VM.
+2. **Inventory and connectivity:** sanitized `inventory/hosts.ini` (do not show private key contents) and successful `ansible roomwise -i inventory/hosts.ini -m ping`.
+3. **Provisioning execution:** Ansible play output showing successful tasks and the final `PLAY RECAP`.
+4. **Idempotency:** second playbook run and its recap showing no unexpected changes.
+5. **Service validation:** output showing Nginx, Prometheus, Node Exporter, Blackbox Exporter and Grafana active, plus successful health endpoints.
+6. **Grafana:** RoomWise SRE dashboard with Prometheus data source connected.
+
+Do not include passwords, private keys, unencrypted Vault content, access tokens or other credentials in screenshots.
 
 ## Managed services
 
@@ -64,4 +151,4 @@ The playbook installs and configures:
 - Prometheus Blackbox Exporter
 - Grafana OSS
 
-Nginx and monitoring endpoints bind to loopback. Do not add public NSG rules for ports 80, 3000, 9090, 9100 or 9115. Application access is through the approved SSH tunnel path described in the implementation runbook.
+Nginx and monitoring endpoints bind to loopback. Do not add public NSG rules for ports 80, 3000, 9090, 9100 or 9115. Access monitoring interfaces through the approved SSH tunnel path.
