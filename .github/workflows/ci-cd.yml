@@ -318,6 +318,9 @@ jobs:
               curl --fail --silent http://127.0.0.1:9093/-/ready >/dev/null
               curl --fail --silent http://127.0.0.1:8025/ >/dev/null
               curl --fail --silent http://127.0.0.1:8026/metrics >/dev/null
+              curl --fail --silent http://127.0.0.1:9093/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:8025/ >/dev/null
+              curl --fail --silent http://127.0.0.1:8026/metrics >/dev/null
               curl --fail --silent http://127.0.0.1:9115/-/healthy >/dev/null
               curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null
 
