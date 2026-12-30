@@ -1,20 +1,19 @@
 # RoomWise Ansible host configuration
 
-Ansible configures the RoomWise Azure target VM. Stage 3 Ansible provisioning is executed manually from the private Linux control VM over SSH. GitHub Actions does not attempt SSH or run Ansible against the VM.
+Ansible is executed manually from the private Linux control VM over SSH to configure the RoomWise Azure VM. It is not a GitHub Actions stage and is not run by a GitHub-hosted runner.
 
 ## CI/CD workflow boundary
 
-The GitHub Actions workflow contains five ordered stages:
+The GitHub Actions workflow contains four automated stages:
 
 1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
 2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
-3. **CD Stage 3 – Manual Ansible Provisioning Confirmation:** after the operator runs Ansible from the private Linux control VM and verifies the services, a manual workflow dispatch records confirmation before deployment.
-4. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
-5. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
+3. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
+4. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
-Stage 3 is a confirmation gate, not an Ansible execution job. To deploy, first complete the manual Ansible playbook and service checks from the private control VM, then dispatch the workflow on `main` with `ansible_provisioning_completed` set to `true`. Stage 4 waits for this confirmation; Stage 5 waits for Stage 4. Pushes and pull requests run CI Stages 1 and 2 only.
+Stage 3 is intentionally outside GitHub Actions. Complete Ansible provisioning manually from the private control VM before starting a production deployment.
 
-Pull requests and ordinary pushes run CI Stages 1 and 2 only. A manual workflow dispatch on `main` can continue to CD Stages 3–5 when `ENABLE_ROOMWISE_DEPLOYMENT` is `true` and the operator explicitly confirms that manual Ansible provisioning has succeeded. Stage 3 is only a confirmation gate; it does not execute Ansible.
+Pull requests and pushes to `main` run Stages 1 and 2. Stages 4 and 5 run only when the workflow is manually dispatched on `main` and repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment. There is no Stage 3 job or Stage 3 confirmation input.
 
 ## Manual Ansible execution from the private control VM
 
