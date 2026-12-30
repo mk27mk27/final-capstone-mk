@@ -1,19 +1,19 @@
 # RoomWise Ansible host configuration
 
-Ansible is run manually from the private Linux control VM. It connects over SSH to the RoomWise Azure target VM and configures the web server and monitoring stack. Ansible is no longer a GitHub Actions job.
+Ansible configures the RoomWise Azure target VM. Stage 3 runs Ansible from a GitHub-hosted Ubuntu runner over SSH. A manual run from the private Linux control VM is also documented below for maintenance and recovery.
 
 ## CI/CD workflow boundary
 
-The GitHub Actions workflow contains four automated jobs:
+The GitHub Actions workflow contains five ordered stages:
 
 1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
 2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
-3. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
-4. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
+3. **CD Stage 3 – Ansible Provisioning:** configures Nginx, Prometheus, Alertmanager, Mailpit, exporters and Grafana.\n4. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
+5. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
-The Ansible provisioning step is a documented manual infrastructure/configuration activity performed from the private control VM before the CD deployment is triggered. Its terminal output, connectivity check and service checks are retained as project evidence. The stage numbers are retained to match the capstone implementation sequence; Stage 3 is not an automated GitHub Actions job.
+Stage 3 runs for pushes to main or manual dispatch when repository variable ENABLE_ROOMWISE_DEPLOYMENT is true. Pull requests run Stages 1 and 2 only. Stage 4 waits for Stage 3; Stage 5 waits for Stage 4.
 
-Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch can run CD Stages 4 and 5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment.
+Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch run CD Stages 3–5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment.
 
 ## Manual Ansible execution from the private control VM
 
@@ -108,7 +108,7 @@ Review the second play recap. It should report no unexpected changes.
 From the control VM, use Ansible to verify the managed services:
 
 ```bash
-ansible roomwise -i inventory/hosts.ini -b -m command -a 'systemctl is-active nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server'
+ansible roomwise -i inventory/hosts.ini -b -m command -a 'systemctl is-active nginx prometheus prometheus-alertmanager mailpit prometheus-node-exporter prometheus-blackbox-exporter grafana-server'
 ```
 
 Check local service endpoints on the target VM:
@@ -152,3 +152,46 @@ The playbook installs and configures:
 - Grafana OSS
 
 Nginx and monitoring endpoints bind to loopback. Do not add public NSG rules for ports 80, 3000, 9090, 9100 or 9115. Access monitoring interfaces through the approved SSH tunnel path.
+
+
+## Alert email flow: Prometheus, Alertmanager and Mailpit
+
+Prometheus evaluates alert rules and sends firing/resolved alerts to Alertmanager. Alertmanager sends SMTP messages to Mailpit on loopback. Mailpit stores those messages for inspection; it is a test inbox and does **not** forward alerts to Gmail, Outlook or any real mailbox.
+
+| Service | Loopback endpoint | Purpose |
+|---|---|---|
+| Prometheus | `127.0.0.1:9090` | Metrics and rule evaluation |
+| Alertmanager | `127.0.0.1:9093` | Alert grouping and SMTP notification |
+| Mailpit SMTP | `127.0.0.1:1025` | Alertmanager SMTP destination |
+| Mailpit UI | `127.0.0.1:8025` | View captured alert emails |
+| Mailpit metrics | `127.0.0.1:8026/metrics` | Mailpit telemetry |
+| Grafana | `127.0.0.1:3000` | SRE dashboard |
+
+The recipient defaults to `sre-team@roomwise.local`. This is a test inbox address label, not a real mailbox. SMTP is unauthenticated because the listener is restricted to loopback on this isolated VM.
+
+### Open the Mailpit inbox securely
+
+From a machine with SSH access to the Azure VM:
+
+```bash
+ssh -i ~/.ssh/RoomWise -L 8025:127.0.0.1:8025 -L 3000:127.0.0.1:3000 azureuser@YOUR_VM_PUBLIC_IP
+```
+
+Open `http://127.0.0.1:8025` for Mailpit and `http://127.0.0.1:3000` for Grafana. Do not expose ports 1025, 8025, 8026 or 9093 through the Azure NSG.
+
+### Test the alert path
+
+After provisioning, briefly stop Nginx during a controlled test window. Wait for the configured alert duration, inspect Mailpit for the firing notification, start Nginx again, and confirm the resolved notification. Do not do this during a live demonstration or when availability is required.
+
+### GitHub production environment secrets for Stage 3
+
+Configure these secrets in the repository's `production` environment:
+
+- `AZURE_VM_PUBLIC_IP`
+- `AZURE_VM_SSH_USER`
+- `ANSIBLE_SSH_PRIVATE_KEY`
+- `ANSIBLE_KNOWN_HOSTS` (verified host key entry)
+- `ANSIBLE_VAULT_PASSWORD`
+- `GRAFANA_ADMIN_PASSWORD`
+
+The workflow creates inventory and the encrypted Vault file only in the runner workspace and removes temporary credentials after the playbook. Never commit private keys, generated inventory or an unencrypted Vault file.
