@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 
 # Executed by Azure Run Command on the exact VM resource ID.
-# Arguments: version commit zip-blob checksum-blob expected-sha storage-account container vm-mi-client-id simulate-failure
-if [[ "$#" -lt 8 ]]; then
-  echo "Usage: deploy-release-vm.sh VERSION COMMIT ZIP_BLOB CHECKSUM_BLOB SHA256 STORAGE_ACCOUNT CONTAINER VM_MI_CLIENT_ID [SIMULATE_FAILURE]"
+# Arguments: version commit zip-blob checksum-blob expected-sha storage-account container vm-mi-client-id build-id [simulate-failure]
+if [[ "$#" -lt 9 ]]; then
+  echo "Usage: deploy-release-vm.sh VERSION COMMIT ZIP_BLOB CHECKSUM_BLOB SHA256 STORAGE_ACCOUNT CONTAINER VM_MI_CLIENT_ID BUILD_ID [SIMULATE_FAILURE]"
   exit 64
 fi
 RELEASE_VERSION="$1"
@@ -15,7 +15,8 @@ EXPECTED_SHA="$5"
 STORAGE_ACCOUNT="$6"
 BLOB_CONTAINER="$7"
 VM_MI_CLIENT_ID="$8"
-SIMULATE_FAILURE="${9:-false}"
+BUILD_ID="$9"
+SIMULATE_FAILURE="${10:-false}"
 
 ROOT_DIR="/var/www/roomwise"
 RELEASES_DIR="$ROOT_DIR/releases"
@@ -33,6 +34,7 @@ SWITCHED=false
 [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Commit SHA must be 40 lowercase hexadecimal characters."; exit 64; }
 [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "Expected SHA-256 must be 64 lowercase hexadecimal characters."; exit 64; }
 [[ "$RELEASE_ID" =~ ^RoomWise-[0-9A-Za-z.-]+$ ]] || { echo "Release ID contains unexpected characters."; exit 64; }
+[[ "$BUILD_ID" =~ ^[0-9]+$ ]] || { echo "BUILD_ID must be numeric."; exit 64; }
 [[ "$SIMULATE_FAILURE" == "true" || "$SIMULATE_FAILURE" == "false" ]] || { echo "SIMULATE_FAILURE must be true or false."; exit 64; }
 
 mkdir -p "$RELEASES_DIR" "$LOG_DIR"
@@ -41,12 +43,13 @@ exec 9>/var/lock/roomwise-deploy.lock
 flock -n 9 || { echo "Another RoomWise deployment is already running."; exit 75; }
 
 utc_now() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
+DEPLOY_STARTED_UTC="$(utc_now)"
 record_result() {
   local result="$1" previous="$2" current="$3"
   if [[ ! -f "$LOG_FILE" ]]; then
-    printf 'utc_time,release_id,version,commit,previous_release,current_release,status\n' >> "$LOG_FILE"
+    printf 'build_id,started_utc,completed_utc,release_id,version,commit,previous_release,current_release,status\n' >> "$LOG_FILE"
   fi
-  printf '"%s","%s","%s","%s","%s","%s","%s"\n' "$(utc_now)" "$RELEASE_ID" "$RELEASE_VERSION" "$COMMIT_SHA" "$previous" "$current" "$result" >> "$LOG_FILE"
+  printf '"%s","%s","%s","%s","%s","%s","%s","%s","%s"\n' "$BUILD_ID" "$DEPLOY_STARTED_UTC" "$(utc_now)" "$RELEASE_ID" "$RELEASE_VERSION" "$COMMIT_SHA" "$previous" "$current" "$result" >> "$LOG_FILE"
 }
 rollback_release() {
   if [[ -n "$PREVIOUS_TARGET" && -d "$PREVIOUS_TARGET" ]]; then
@@ -124,6 +127,12 @@ if [[ "$SIMULATE_FAILURE" == "true" ]]; then
 else
   HTTP_STATUS="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 http://127.0.0.1/ || true)"
   [[ "$HTTP_STATUS" == "200" ]] || { echo "Homepage HTTP status was $HTTP_STATUS, expected 200."; VERIFY_OK=false; }
+  for asset in logic.js app.js styles.css; do
+    if ! curl --fail --silent --show-error --max-time 10 "http://127.0.0.1/$asset" >/dev/null; then
+      echo "Required asset verification failed: $asset"
+      VERIFY_OK=false
+    fi
+  done
   if ! curl --fail --silent --show-error --max-time 10 http://127.0.0.1/health.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status") == "ok" and d.get("application") == "RoomWise"'; then
     echo "Post-switch health endpoint validation failed."
     VERIFY_OK=false
