@@ -15,7 +15,7 @@
       }
     ]
   },
-  "description": "RoomWise SRE dashboard. Preserves the original availability, error-budget, VM resource and probe panels, with additional HTTP/health, Alertmanager and Mailpit visibility. Mailpit captures test alert email locally; it does not relay to real mailboxes.",
+  "description": "RoomWise SRE overview with distinct 5-minute and 24-hour availability KPIs, SLO error budget, endpoint status, VM resource utilization, exporter health, Alertmanager and Mailpit telemetry. Duplicate 5-minute availability time-series panel removed.",
   "editable": true,
   "fiscalYearStartMonth": 0,
   "graphTooltip": 0,
@@ -55,12 +55,16 @@
       },
       "gridPos": {
         "h": 7,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 0
       },
       "id": 1,
       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -68,9 +72,8 @@
           "fields": "",
           "values": false
         },
-        "orientation": "auto",
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true
+        "showPercentChange": false,
+        "textMode": "value"
       },
       "targets": [
         {
@@ -79,8 +82,8 @@
           "refId": "A"
         }
       ],
-      "title": "HTTP availability - 5 min",
-      "type": "gauge"
+      "title": "HTTP availability · 5 min",
+      "type": "stat"
     },
     {
       "datasource": {
@@ -108,8 +111,8 @@
       },
       "gridPos": {
         "h": 7,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 0
       },
       "id": 2,
@@ -146,8 +149,8 @@
       },
       "gridPos": {
         "h": 7,
-        "w": 6,
-        "x": 12,
+        "w": 8,
+        "x": 16,
         "y": 0
       },
       "id": 3,
@@ -186,12 +189,16 @@
       },
       "gridPos": {
         "h": 7,
-        "w": 6,
-        "x": 18,
-        "y": 0
+        "w": 8,
+        "x": 0,
+        "y": 7
       },
       "id": 4,
       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -199,9 +206,8 @@
           "fields": "",
           "values": false
         },
-        "orientation": "auto",
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true
+        "showPercentChange": false,
+        "textMode": "value"
       },
       "targets": [
         {
@@ -210,8 +216,8 @@
           "refId": "A"
         }
       ],
-      "title": "24h observed availability",
-      "type": "gauge"
+      "title": "HTTP availability · 24 hours",
+      "type": "stat"
     },
     {
       "datasource": {
@@ -229,11 +235,15 @@
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 0,
+        "x": 8,
         "y": 7
       },
       "id": 5,
       "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "orientation": "auto",
         "reduceOptions": {
           "calcs": [
             "lastNotNull"
@@ -241,9 +251,8 @@
           "fields": "",
           "values": false
         },
-        "orientation": "auto",
-        "showThresholdLabels": false,
-        "showThresholdMarkers": true
+        "showPercentChange": false,
+        "textMode": "value"
       },
       "targets": [
         {
@@ -252,8 +261,8 @@
           "refId": "A"
         }
       ],
-      "title": "24h error budget remaining (99% SLO)",
-      "type": "gauge"
+      "title": "24-hour error budget remaining",
+      "type": "stat"
     },
     {
       "datasource": {
@@ -270,7 +279,7 @@
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 8,
+        "x": 16,
         "y": 7
       },
       "id": 6,
@@ -312,8 +321,8 @@
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 16,
-        "y": 7
+        "x": 0,
+        "y": 14
       },
       "id": 7,
       "options": {
@@ -352,7 +361,7 @@
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 0,
+        "x": 8,
         "y": 14
       },
       "id": 8,
@@ -392,7 +401,7 @@
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 8,
+        "x": 16,
         "y": 14
       },
       "id": 9,
@@ -432,8 +441,8 @@
       "gridPos": {
         "h": 7,
         "w": 8,
-        "x": 16,
-        "y": 14
+        "x": 0,
+        "y": 21
       },
       "id": 10,
       "options": {
@@ -453,45 +462,7 @@
           "refId": "A"
         }
       ],
-      "title": "RoomWise probe success",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 7,
-        "w": 8,
-        "x": 0,
-        "y": 21
-      },
-      "id": 11,
-      "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom"
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
-      },
-      "targets": [
-        {
-          "expr": "avg_over_time(probe_success{job=\"roomwise_http\"}[5m]) * 100",
-          "legendFormat": "{{instance}}",
-          "refId": "A"
-        }
-      ],
-      "title": "HTTP availability SLI - 5 min",
+      "title": "HTTP endpoint probe status",
       "type": "timeseries"
     },
     {
@@ -779,5 +750,5 @@
   "timezone": "browser",
   "title": "RoomWise - SRE Overview",
   "uid": "roomwise-sre",
-  "version": 3
+  "version": 4
 }
