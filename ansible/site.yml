@@ -107,6 +107,11 @@
         that:
           - ansible_architecture == "x86_64"
         fail_msg: "The pinned Mailpit archive in this playbook targets x86_64 Azure VMs."
+    - name: Confirm supported Mailpit architecture
+      ansible.builtin.assert:
+        that:
+          - ansible_architecture == "x86_64"
+        fail_msg: "The pinned Mailpit archive targets x86_64 Azure VMs."
     - name: Download pinned Mailpit release archive
       ansible.builtin.get_url:
         url: "https://github.com/axllent/mailpit/releases/download/{{ mailpit_version }}/mailpit-linux-amd64.tar.gz"
