@@ -114,6 +114,75 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # STAGE 3 - ANSIBLE INFRASTRUCTURE AND MONITORING PROVISIONING
+  stage-3-ansible:
+    name: "CD - Stage 3 - Ansible Provisioning"
+    needs:
+      - stage-2-package
+      - stage-3-ansible
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Checkout infrastructure configuration
+        uses: actions/checkout@v7
+
+      - name: Set up Python and Ansible
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install Ansible Core
+        run: python -m pip install --upgrade ansible-core
+
+      - name: Prepare secure Ansible inventory and Vault
+        env:
+          VM_IP: ${{ secrets.AZURE_VM_PUBLIC_IP }}
+          VM_USER: ${{ secrets.AZURE_VM_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
+          VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+          GRAFANA_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          for name in VM_IP VM_USER SSH_PRIVATE_KEY KNOWN_HOSTS VAULT_PASSWORD GRAFANA_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::Required production environment secret $name is missing."
+              exit 1
+            fi
+          done
+
+          install -d -m 0700 "$HOME/.ssh" ansible/inventory ansible/group_vars/all
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$HOME/.ssh/roomwise"
+          chmod 0600 "$HOME/.ssh/roomwise"
+          printf '%s\n' "$KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 0600 "$HOME/.ssh/known_hosts"
+
+          cat > ansible/inventory/hosts.ini <<EOF
+          [roomwise]
+          roomwise-vm ansible_host=$VM_IP ansible_user=$VM_USER ansible_ssh_private_key_file=$HOME/.ssh/roomwise ansible_python_interpreter=/usr/bin/python3
+          EOF
+
+          printf 'vault_grafana_admin_password: "%s"\n' "$GRAFANA_PASSWORD" > ansible/group_vars/all/vault.yml
+          printf '%s' "$VAULT_PASSWORD" > "$RUNNER_TEMP/roomwise-vault-password"
+          chmod 0600 "$RUNNER_TEMP/roomwise-vault-password"
+          ansible-vault encrypt ansible/group_vars/all/vault.yml --vault-password-file "$RUNNER_TEMP/roomwise-vault-password"
+
+      - name: Validate and apply Ansible configuration
+        run: |
+          set -Eeuo pipefail
+          ansible-playbook -i ansible/inventory/hosts.ini ansible/site.yml --syntax-check
+          ansible-playbook -i ansible/inventory/hosts.ini ansible/site.yml --vault-password-file "$RUNNER_TEMP/roomwise-vault-password"
+
+      - name: Remove temporary credentials
+        if: always()
+        run: |
+          rm -f "$HOME/.ssh/roomwise" "$HOME/.ssh/known_hosts" "$RUNNER_TEMP/roomwise-vault-password"
+          rm -f ansible/inventory/hosts.ini ansible/group_vars/all/vault.yml
+
   # STAGE 4 - AZURE APPLICATION DEPLOYMENT
   stage-4-deploy:
     name: "CD - Stage 4 - Azure Application Deployment"
@@ -231,7 +300,7 @@ jobs:
           az vm run-command invoke --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "
               set -eu
 
-              for service in nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server; do
+              for service in nginx prometheus prometheus-alertmanager mailpit prometheus-node-exporter prometheus-blackbox-exporter grafana-server; do
                 systemctl is-active --quiet \"\$service\" || {
                   echo \"SERVICE_FAILED=\$service\"
                   exit 1
@@ -246,6 +315,9 @@ jobs:
                 python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get(\"version\")==sys.argv[1] and d.get(\"commit\")==sys.argv[2]' \"$EXPECTED_VERSION\" \"$EXPECTED_COMMIT\"
 
               curl --fail --silent http://127.0.0.1:9090/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:9093/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:8025/ >/dev/null
+              curl --fail --silent http://127.0.0.1:8026/metrics >/dev/null
               curl --fail --silent http://127.0.0.1:9115/-/healthy >/dev/null
               curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null
 
