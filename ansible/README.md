@@ -4,16 +4,16 @@ Ansible is run manually from the private Linux control VM. It connects over SSH 
 
 ## CI/CD workflow boundary
 
-The GitHub Actions workflow contains four automated jobs:
+The GitHub Actions workflow retains five stages. Stage 3 is a manual confirmation gate; it does not execute Ansible. The other stages run as GitHub Actions jobs:
 
 1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
 2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
 3. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
 4. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
-The Ansible provisioning step is a documented manual infrastructure/configuration activity performed from the private control VM before the CD deployment is triggered. Its terminal output, connectivity check and service checks are retained as project evidence. The stage numbers are retained to match the capstone implementation sequence; Stage 3 is not an automated GitHub Actions job.
+Run Ansible manually from the private control VM and verify the target services first. Then dispatch the workflow on `main` and set `ansible_provisioning_completed` to `true`. Stage 3 records that explicit confirmation and gates Stage 4. It does not execute Ansible or connect to the VM.
 
-Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch can run CD Stages 4 and 5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment.
+Pull requests and ordinary pushes run CI Stages 1 and 2 only. A manual workflow dispatch on `main` can run Stages 3–5 when `ENABLE_ROOMWISE_DEPLOYMENT` is `true` and `ansible_provisioning_completed` is checked. Stage 4 depends on Stage 3 confirmation; Stage 5 depends on successful Stage 4 deployment.
 
 ## Manual Ansible execution from the private control VM
 
