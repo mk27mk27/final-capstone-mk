@@ -119,7 +119,6 @@ jobs:
     name: "CD - Stage 3 - Ansible Provisioning"
     needs:
       - stage-2-package
-      - stage-3-ansible
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
@@ -188,6 +187,7 @@ jobs:
     name: "CD - Stage 4 - Azure Application Deployment"
     needs:
       - stage-2-package
+      - stage-3-ansible
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
