@@ -1,3 +1,0 @@
-# Copy to vault.yml, replace the value, then encrypt with ansible-vault.
-# Generate a random secret, for example: openssl rand -hex 24
-vault_grafana_admin_password: "REPLACE_WITH_LONG_RANDOM_HEX_PASSWORD"
