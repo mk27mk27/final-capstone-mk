@@ -23,7 +23,7 @@ concurrency:
 jobs:
   # STAGE 1 - CI VALIDATION
   stage-1-ci:
-    name: "Stage 1 - CI Build and Test"
+    name: "CI - Stage 1 - Build and Test"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -71,7 +71,7 @@ jobs:
 
   # STAGE 2 - BUILD AND PACKAGE
   stage-2-package:
-    name: "Stage 2 - Build and Package"
+    name: "CI - Stage 2 - Build and Package"
     needs: stage-1-ci
     runs-on: ubuntu-latest
     outputs:
@@ -114,87 +114,11 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # STAGE 3 - ANSIBLE SERVER CONFIGURATION
-  stage-3-ansible:
-    name: "Stage 3 - Ansible Provisioning"
-    needs: stage-2-package
-    if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' &&
-      vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - name: Checkout project
-        uses: actions/checkout@v7
-
-      - name: Run Ansible provisioning against the Azure VM
-        env:
-          VM_IP: ${{ secrets.AZURE_VM_PUBLIC_IP }}
-          VM_USER: ${{ secrets.AZURE_VM_SSH_USER }}
-          SSH_PRIVATE_KEY: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
-          SSH_KNOWN_HOSTS: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
-          VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
-          GRAFANA_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
-        run: |
-          set -Eeuo pipefail
-          test -n "$VM_IP"
-          test -n "$VM_USER"
-          test -n "$SSH_PRIVATE_KEY"
-          test -n "$SSH_KNOWN_HOSTS"
-          test -n "$VAULT_PASSWORD"
-          test -n "$GRAFANA_PASSWORD"
-
-          VENV="$RUNNER_TEMP/roomwise-ansible-venv"
-          KEY_FILE="$RUNNER_TEMP/roomwise-vm-ssh-key"
-          VAULT_FILE="$RUNNER_TEMP/roomwise-vault-password"
-          INVENTORY="$RUNNER_TEMP/roomwise-inventory.ini"
-          SSH_DIR="$HOME/.ssh"
-
-          cleanup() {
-            rm -f "$KEY_FILE" "$VAULT_FILE" "$INVENTORY"
-            rm -f ansible/group_vars/all/vault.yml
-          }
-          trap cleanup EXIT
-
-          python3 -m venv "$VENV"
-          "$VENV/bin/pip" install --disable-pip-version-check ansible-core
-
-          install -d -m 0700 "$SSH_DIR"
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
-          chmod 0600 "$SSH_DIR/known_hosts"
-
-          printf '%s\n' "$SSH_PRIVATE_KEY" > "$KEY_FILE"
-          chmod 0600 "$KEY_FILE"
-
-          printf '%s\n' "$VAULT_PASSWORD" > "$VAULT_FILE"
-          chmod 0600 "$VAULT_FILE"
-
-          python3 - "$GRAFANA_PASSWORD" <<'PY'
-          import json
-          import pathlib
-          import sys
-          password = sys.argv[1]
-          pathlib.Path("ansible/group_vars/all/vault.yml").write_text(
-              "vault_grafana_admin_password: " + json.dumps(password) + "\n",
-              encoding="utf-8"
-          )
-          PY
-
-          "$VENV/bin/ansible-vault" encrypt ansible/group_vars/all/vault.yml             --vault-password-file "$VAULT_FILE"
-
-          printf '[roomwise]\nroomwise-vm ansible_host=%s ansible_user=%s ansible_ssh_private_key_file=%s ansible_python_interpreter=/usr/bin/python3\n'             "$VM_IP" "$VM_USER" "$KEY_FILE" > "$INVENTORY"
-
-          "$VENV/bin/ansible-playbook" ansible/site.yml             -i "$INVENTORY"             --vault-password-file "$VAULT_FILE"
-
-          echo "STAGE_3_ANSIBLE_SUCCESS"
-
   # STAGE 4 - AZURE APPLICATION DEPLOYMENT
   stage-4-deploy:
-    name: "Stage 4 - Azure Application Deployment"
+    name: "CD - Stage 4 - Azure Application Deployment"
     needs:
       - stage-2-package
-      - stage-3-ansible
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
@@ -280,9 +204,8 @@ jobs:
 
   # STAGE 5 - POST-DEPLOYMENT VERIFICATION
   stage-5-verify:
-    name: "Stage 5 - Post-Deployment Verification"
+    name: "CD - Stage 5 - Post-Deployment Verification"
     needs:
-      - stage-2-package
       - stage-4-deploy
     runs-on: ubuntu-latest
     environment: production
