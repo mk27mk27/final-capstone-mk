@@ -4,7 +4,7 @@
   else root.RoomWise=api;
 })(typeof globalThis!=='undefined'?globalThis:this,function(){
   'use strict';
-  const rooms=[{id:'cedar',name:'Cedar',capacity:6},{id:'maple',name:'Maple',capacity:12},{id:'oak',name:'Oak',capacity:20}];
+  const rooms=[{id:'cedar',name:'Cedar',capacity:6,detail:'Small team discussions',tone:'sage'},{id:'maple',name:'Maple',capacity:12,detail:'Project meetings',tone:'blue'},{id:'oak',name:'Oak',capacity:20,detail:'Workshops & town halls',tone:'amber'}];
   const slots=['09:00–10:00','10:00–11:00','11:00–12:00','14:00–15:00','15:00–16:00','16:00–17:00'];
   const validDate=v=>{
     if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
@@ -30,6 +30,15 @@
     if(!records.some(r=>r.id===id&&r.status==='active')) throw new Error('Active reservation not found.');
     return records.map(r=>r.id===id?{...r,status:'cancelled'}:r);
   }
+  function filterRecords(records,status='all',query=''){
+    const term=String(query||'').trim().toLowerCase();
+    return records.filter(r=>{
+      const room=rooms.find(x=>x.id===r.room);
+      const matchesStatus=status==='all'||r.status===status;
+      const matchesQuery=!term||r.purpose.toLowerCase().includes(term)||Boolean(room&&room.name.toLowerCase().includes(term))||r.date.includes(term);
+      return matchesStatus&&matchesQuery;
+    });
+  }
   function totals(records){return {total:records.length,active:records.filter(r=>r.status==='active').length,cancelled:records.filter(r=>r.status==='cancelled').length};}
-  return {rooms,slots,today,reserve,cancel,totals};
+  return {rooms,slots,today,reserve,cancel,filterRecords,totals};
 });
