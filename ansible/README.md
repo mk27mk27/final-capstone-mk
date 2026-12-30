@@ -4,14 +4,9 @@ Ansible is the configuration-management stage of the RoomWise five-stage GitHub 
 
 ## Automated CI/CD execution
 
-The pipeline runs Stage 3 (Ansible Provisioning) on a self-hosted GitHub Actions runner installed on the private control VM. Register the runner with these labels:
+Stage 3 (Ansible Provisioning) runs on a GitHub-hosted `ubuntu-latest` runner. No self-hosted GitHub Actions runner or custom runner label is required.
 
-- `self-hosted`
-- `linux`
-- `x64`
-- `roomwise-control`
-
-The runner must have outbound internet access and SSH connectivity to the RoomWise Azure VM. The Azure VM NSG must permit TCP/22 from the control VM's approved public egress IP. Do not expose SSH to `0.0.0.0/0`.
+The GitHub-hosted runner connects to the RoomWise Azure VM over SSH. The VM's Network Security Group must permit TCP/22 from the GitHub-hosted runner's source IP ranges. GitHub-hosted runner IP ranges can change; use the published GitHub Actions IP ranges and restrict access as tightly as your environment permits. Do not expose SSH to `0.0.0.0/0`. If your security policy does not permit GitHub-hosted runner IP ranges, use an Azure-native deployment method instead of opening SSH broadly.
 
 Configure the following secrets in GitHub > Settings > Environments > production:
 
@@ -24,9 +19,9 @@ Configure the following secrets in GitHub > Settings > Environments > production
 | `ANSIBLE_VAULT_PASSWORD` | Password used to encrypt the generated Ansible Vault file |
 | `GRAFANA_ADMIN_PASSWORD` | Grafana administrator password; use at least 24 characters |
 
-The workflow generates a temporary inventory and encrypted `ansible/group_vars/all/vault.yml` at runtime. It removes the temporary key, inventory, vault password and generated vault file when the provisioning step exits. Do not commit private keys, plaintext vault files or passwords.
+The workflow installs Ansible Core in a temporary Python virtual environment, generates a temporary inventory and encrypted `ansible/group_vars/all/vault.yml` at runtime, and removes temporary key, inventory, vault password and generated vault file when the provisioning step exits. Do not commit private keys, plaintext vault files or passwords.
 
-Set repository variable `ENABLE_ROOMWISE_DEPLOYMENT` to `true` only when the self-hosted runner, network access and production environment secrets are ready. The production pipeline then executes these five stages in order:
+Set repository variable `ENABLE_ROOMWISE_DEPLOYMENT` to `true` only when the production environment secrets and VM SSH access are ready. The production pipeline then executes these five stages in order:
 
 1. CI validation and application tests.
 2. Build, package and checksum.
