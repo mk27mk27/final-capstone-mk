@@ -1,0 +1,2 @@
+[roomwise]
+roomwise-vm ansible_host=REPLACE_WITH_TERRAFORM_VM_PUBLIC_IP ansible_user=azureuser ansible_ssh_private_key_file=~/.ssh/RoomWise ansible_python_interpreter=/usr/bin/python3
