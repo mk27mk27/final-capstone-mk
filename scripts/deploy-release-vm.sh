@@ -29,6 +29,7 @@ RELEASE_DIR="$RELEASES_DIR/$RELEASE_ID"
 WORK_DIR=""
 PREVIOUS_TARGET=""
 SWITCHED=false
+RESULT_RECORDED=false
 
 [[ "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid semantic version."; exit 64; }
 [[ "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Commit SHA must be 40 lowercase hexadecimal characters."; exit 64; }
@@ -39,9 +40,6 @@ SWITCHED=false
 
 mkdir -p "$RELEASES_DIR" "$LOG_DIR"
 chmod 0750 "$LOG_DIR"
-exec 9>/var/lock/roomwise-deploy.lock
-flock -n 9 || { echo "Another RoomWise deployment is already running."; exit 75; }
-
 utc_now() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 DEPLOY_STARTED_UTC="$(utc_now)"
 record_result() {
@@ -50,6 +48,7 @@ record_result() {
     printf 'build_id,started_utc,completed_utc,release_id,version,commit,previous_release,current_release,status\n' >> "$LOG_FILE"
   fi
   printf '"%s","%s","%s","%s","%s","%s","%s","%s","%s"\n' "$BUILD_ID" "$DEPLOY_STARTED_UTC" "$(utc_now)" "$RELEASE_ID" "$RELEASE_VERSION" "$COMMIT_SHA" "$previous" "$current" "$result" >> "$LOG_FILE"
+  RESULT_RECORDED=true
 }
 rollback_release() {
   if [[ -n "$PREVIOUS_TARGET" && -d "$PREVIOUS_TARGET" ]]; then
@@ -63,11 +62,31 @@ rollback_release() {
 cleanup() {
   if [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then rm -rf "$WORK_DIR"; fi
 }
-trap cleanup EXIT
+on_exit() {
+  local exit_code=$?
+  trap - EXIT
+  cleanup
+  if [[ "$RESULT_RECORDED" != "true" ]]; then
+    local result="FAILED"
+    [[ "$exit_code" -eq 0 ]] && result="SUCCESS"
+    local current
+    current="$(readlink -f "$CURRENT_LINK" 2>/dev/null || echo none)"
+    record_result "$result" "${PREVIOUS_TARGET:-none}" "$current" || true
+  fi
+  echo "ROOMWISE_DEPLOYMENT_LOG_BEGIN"
+  tail -n 10 "$LOG_FILE" || true
+  echo "ROOMWISE_DEPLOYMENT_LOG_END"
+  exit "$exit_code"
+}
+trap on_exit EXIT
+
+exec 9>/var/lock/roomwise-deploy.lock
+flock -n 9 || { echo "Another RoomWise deployment is already running."; exit 75; }
 
 PREVIOUS_TARGET="$(readlink -f "$CURRENT_LINK" 2>/dev/null || true)"
 if [[ "$PREVIOUS_TARGET" == "$RELEASE_DIR" ]] &&
    curl --fail --silent --show-error http://127.0.0.1/health.json >/dev/null; then
+  record_result "SUCCESS_ALREADY_ACTIVE" "$PREVIOUS_TARGET" "$PREVIOUS_TARGET"
   echo "ROOMWISE_DEPLOY_RESULT=SUCCESS release=$RELEASE_ID already_active=true"
   exit 0
 fi
