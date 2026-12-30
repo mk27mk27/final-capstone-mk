@@ -17,6 +17,14 @@
           - vault_grafana_admin_password | string | length > 0
         fail_msg: "Create and encrypt ansible/group_vars/all/vault.yml before running this playbook."
   tasks:
+    - name: Create the Mailpit service account
+      ansible.builtin.user:
+        name: mailpit
+        system: true
+        home: /var/lib/mailpit
+        create_home: false
+        shell: /usr/sbin/nologin
+        state: present
     - name: Create APT keyring directory
       ansible.builtin.file:
         path: /etc/apt/keyrings
@@ -94,14 +102,11 @@
         - { path: "/var/lib/grafana/dashboards", owner: "grafana", group: "grafana", mode: "0755" }
         - { path: "/var/log/roomwise", owner: "root", group: "adm", mode: "0750" }
         - { path: "/var/lib/prometheus", owner: "prometheus", group: "prometheus", mode: "0750" }
-    - name: Create the Mailpit service account
-      ansible.builtin.user:
-        name: mailpit
-        system: true
-        home: /var/lib/mailpit
-        create_home: false
-        shell: /usr/sbin/nologin
-        state: present
+    - name: Confirm supported Mailpit architecture
+      ansible.builtin.assert:
+        that:
+          - ansible_architecture == "x86_64"
+        fail_msg: "The pinned Mailpit archive in this playbook targets x86_64 Azure VMs."
     - name: Download pinned Mailpit release archive
       ansible.builtin.get_url:
         url: "https://github.com/axllent/mailpit/releases/download/{{ mailpit_version }}/mailpit-linux-amd64.tar.gz"
