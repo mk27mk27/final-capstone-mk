@@ -64,6 +64,7 @@
           - prometheus
           - prometheus-node-exporter
           - prometheus-blackbox-exporter
+          - prometheus-alertmanager
           - grafana
         state: present
         update_cache: true
@@ -81,6 +82,10 @@
         - { path: "{{ roomwise_root }}/releases/bootstrap", owner: "root", group: "www-data", mode: "0755" }
         - { path: "/etc/prometheus/rules", owner: "root", group: "prometheus", mode: "0750" }
         - { path: "/etc/blackbox_exporter", owner: "root", group: "prometheus", mode: "0750" }
+        - { path: "/etc/alertmanager", owner: "root", group: "prometheus", mode: "0750" }
+        - { path: "/etc/systemd/system/prometheus-alertmanager.service.d", owner: "root", group: "root", mode: "0755" }
+        - { path: "/var/lib/prometheus/alertmanager", owner: "prometheus", group: "prometheus", mode: "0750" }
+        - { path: "/var/lib/mailpit", owner: "mailpit", group: "mailpit", mode: "0750" }
         - { path: "/etc/systemd/system/prometheus.service.d", owner: "root", group: "root", mode: "0755" }
         - { path: "/etc/systemd/system/prometheus-node-exporter.service.d", owner: "root", group: "root", mode: "0755" }
         - { path: "/etc/systemd/system/prometheus-blackbox-exporter.service.d", owner: "root", group: "root", mode: "0755" }
@@ -89,6 +94,60 @@
         - { path: "/var/lib/grafana/dashboards", owner: "grafana", group: "grafana", mode: "0755" }
         - { path: "/var/log/roomwise", owner: "root", group: "adm", mode: "0750" }
         - { path: "/var/lib/prometheus", owner: "prometheus", group: "prometheus", mode: "0750" }
+    - name: Create the Mailpit service account
+      ansible.builtin.user:
+        name: mailpit
+        system: true
+        home: /var/lib/mailpit
+        create_home: false
+        shell: /usr/sbin/nologin
+        state: present
+    - name: Download pinned Mailpit release archive
+      ansible.builtin.get_url:
+        url: "https://github.com/axllent/mailpit/releases/download/{{ mailpit_version }}/mailpit-linux-amd64.tar.gz"
+        dest: /tmp/mailpit-linux-amd64.tar.gz
+        mode: "0644"
+      when: ansible_architecture == "x86_64"
+    - name: Install Mailpit binary
+      ansible.builtin.unarchive:
+        src: /tmp/mailpit-linux-amd64.tar.gz
+        dest: /usr/local/bin
+        remote_src: true
+        include:
+          - mailpit
+        owner: root
+        group: root
+        mode: "0755"
+      when: ansible_architecture == "x86_64"
+    - name: Create Mailpit systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/mailpit.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Mailpit SMTP capture server for RoomWise alerts
+          After=network.target
+
+          [Service]
+          Type=simple
+          User=mailpit
+          Group=mailpit
+          ExecStart=/usr/local/bin/mailpit --database /var/lib/mailpit/mailpit.db --listen 127.0.0.1:8025 --smtp 127.0.0.1:1025 --enable-prometheus 127.0.0.1:8026
+          Restart=on-failure
+          RestartSec=5
+          NoNewPrivileges=true
+          PrivateTmp=true
+          ProtectSystem=strict
+          ProtectHome=true
+          ReadWritePaths=/var/lib/mailpit
+
+          [Install]
+          WantedBy=multi-user.target
+      notify:
+        - Reload systemd
+        - Restart mailpit
     - name: Create a safe bootstrap page before the first release
       ansible.builtin.copy:
         dest: "{{ roomwise_root }}/releases/bootstrap/index.html"
@@ -177,6 +236,27 @@
         group: prometheus
         mode: "0640"
       notify: Restart prometheus
+    - name: Configure Alertmanager email notifications to Mailpit
+      ansible.builtin.template:
+        src: templates/alertmanager.yml.j2
+        dest: /etc/prometheus/alertmanager.yml
+        owner: root
+        group: prometheus
+        mode: "0640"
+      notify: Restart alertmanager
+    - name: Restrict Alertmanager to loopback
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/prometheus-alertmanager.service.d/override.conf
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Service]
+          ExecStart=
+          ExecStart=/usr/bin/prometheus-alertmanager --config.file=/etc/prometheus/alertmanager.yml --web.listen-address=127.0.0.1:9093 --storage.path=/var/lib/prometheus/alertmanager
+      notify:
+        - Reload systemd
+        - Restart alertmanager
     - name: Restrict Prometheus to loopback
       ansible.builtin.template:
         src: templates/prometheus.service.override.conf.j2
@@ -250,12 +330,26 @@
       loop:
         - nginx
         - prometheus
+        - prometheus-alertmanager
+        - mailpit
         - prometheus-node-exporter
         - prometheus-blackbox-exporter
         - grafana-server
     - name: Verify the application health endpoint locally
       ansible.builtin.uri:
         url: http://127.0.0.1/health.json
+        status_code: 200
+    - name: Verify Mailpit web UI
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8025/
+        status_code: 200
+    - name: Verify Mailpit Prometheus metrics
+      ansible.builtin.uri:
+        url: http://127.0.0.1:8026/metrics
+        status_code: 200
+    - name: Verify Alertmanager readiness
+      ansible.builtin.uri:
+        url: http://127.0.0.1:9093/-/ready
         status_code: 200
     - name: Verify Prometheus readiness
       ansible.builtin.uri:
@@ -279,6 +373,14 @@
     - name: Restart nginx
       ansible.builtin.systemd_service:
         name: nginx
+        state: restarted
+    - name: Restart mailpit
+      ansible.builtin.systemd_service:
+        name: mailpit
+        state: restarted
+    - name: Restart alertmanager
+      ansible.builtin.systemd_service:
+        name: prometheus-alertmanager
         state: restarted
     - name: Restart prometheus
       ansible.builtin.systemd_service:
