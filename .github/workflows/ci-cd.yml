@@ -1,4 +1,4 @@
-name: RoomWise CI and CD
+name: RoomWise CI-CD Pipeline
 
 on:
   pull_request:
@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       rollback_rehearsal:
-        description: "Force a post-switch failure to prove rollback, only after V1 is healthy."
+        description: "Force a post-switch failure to test application rollback"
         required: true
         type: boolean
         default: false
@@ -16,115 +16,224 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: roomwise-production
+  cancel-in-progress: false
+
 jobs:
-  validate-and-package:
-    name: validate-and-package
+  # STAGE 1 - CI VALIDATION
+  stage-1-ci:
+    name: "Stage 1 - CI Build and Test"
     runs-on: ubuntu-latest
-    outputs:
-      app_version: ${{ steps.package.outputs.app_version }}
-      artifact_name: ${{ steps.package.outputs.artifact_name }}
     steps:
-      - name: Check out reviewed source
+      - name: Checkout source
         uses: actions/checkout@v7
-      - name: Set up Node.js 20
+
+      - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: "20"
-      - name: Run the V1 unit tests
+
+      - name: Run RoomWise unit tests
         run: node --test RoomWise_GitHub_Application_V1/tests/logic.test.js
+
       - name: Check JavaScript syntax
         run: |
           node --check RoomWise_GitHub_Application_V1/site/logic.js
           node --check RoomWise_GitHub_Application_V1/site/app.js
-      - name: Smoke test the site over local HTTP
+
+      - name: Smoke test the application over HTTP
         run: |
           set -Eeuo pipefail
           SITE_DIR="$GITHUB_WORKSPACE/RoomWise_GitHub_Application_V1/site"
           python3 -m http.server 8765 --bind 127.0.0.1 --directory "$SITE_DIR" >/tmp/roomwise-http.log 2>&1 &
           SERVER_PID=$!
           trap 'kill "$SERVER_PID" >/dev/null 2>&1 || true' EXIT
+
           READY=false
           for attempt in $(seq 1 20); do
-            if curl --fail --silent http://127.0.0.1:8765/health.json >/dev/null; then READY=true; break; fi
+            if curl --fail --silent http://127.0.0.1:8765/health.json >/dev/null; then
+              READY=true
+              break
+            fi
             sleep 1
           done
           test "$READY" = true
+
           curl --fail --silent http://127.0.0.1:8765/ >/dev/null
           curl --fail --silent http://127.0.0.1:8765/index.html | grep -q "RoomWise"
           curl --fail --silent http://127.0.0.1:8765/logic.js | grep -q "RoomWise"
           curl --fail --silent http://127.0.0.1:8765/app.js | grep -q "booking-form"
           curl --fail --silent http://127.0.0.1:8765/styles.css | grep -q "font-family"
-          curl --fail --silent http://127.0.0.1:8765/health.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status") == "ok" and d.get("application") == "RoomWise"'
-          curl --fail --silent http://127.0.0.1:8765/version.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "version" in d and "commit" in d'
-      - name: Package the web root and checksum
+          curl --fail --silent http://127.0.0.1:8765/health.json |
+            python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status") == "ok" and d.get("application") == "RoomWise"'
+          echo "STAGE_1_CI_SUCCESS"
+
+  # STAGE 2 - BUILD AND PACKAGE
+  stage-2-package:
+    name: "Stage 2 - Build and Package"
+    needs: stage-1-ci
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.package.outputs.app_version }}
+      artifact_name: ${{ steps.package.outputs.artifact_name }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+
+      - name: Build immutable release package
         id: package
         run: |
           set -Eeuo pipefail
           APP_VERSION="$(tr -d '[:space:]' < APP_VERSION)"
           python3 -c "import re,sys; sys.exit(0 if re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', sys.argv[1]) else 1)" "$APP_VERSION"
-          SHA_SHORT="$(echo "$GITHUB_SHA" | cut -c1-12)"
+
+          SHA_SHORT="${GITHUB_SHA:0:12}"
           ZIP_NAME="RoomWise-$APP_VERSION-$SHA_SHORT-$GITHUB_RUN_ID.zip"
           PACKAGE_DIR="$RUNNER_TEMP/roomwise-package"
-          mkdir -p "$PACKAGE_DIR" "$RUNNER_TEMP/roomwise-output"
+          OUTPUT_DIR="$RUNNER_TEMP/roomwise-output"
+
+          mkdir -p "$PACKAGE_DIR" "$OUTPUT_DIR"
           cp -a RoomWise_GitHub_Application_V1/site/. "$PACKAGE_DIR/"
           printf '{"version":"%s","commit":"%s"}\n' "$APP_VERSION" "$GITHUB_SHA" > "$PACKAGE_DIR/version.json"
-          (cd "$PACKAGE_DIR" && zip -qr "$RUNNER_TEMP/roomwise-output/$ZIP_NAME" .)
-          (cd "$RUNNER_TEMP/roomwise-output" && sha256sum "$ZIP_NAME" > "$ZIP_NAME.sha256")
+
+          (cd "$PACKAGE_DIR" && zip -qr "$OUTPUT_DIR/$ZIP_NAME" .)
+          (cd "$OUTPUT_DIR" && sha256sum "$ZIP_NAME" > "$ZIP_NAME.sha256")
+
           echo "app_version=$APP_VERSION" >> "$GITHUB_OUTPUT"
-          echo "artifact_name=roomwise-release-$GITHUB_SHA-$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
-          echo "zip_name=$ZIP_NAME" >> "$GITHUB_OUTPUT"
-          echo "SHA-256:"
-          cat "$RUNNER_TEMP/roomwise-output/$ZIP_NAME.sha256"
-      - name: Upload immutable release package and checksum
+          echo "artifact_name=roomwise-release-$GITHUB_RUN_ID" >> "$GITHUB_OUTPUT"
+          cat "$OUTPUT_DIR/$ZIP_NAME.sha256"
+
+      - name: Upload release artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ steps.package.outputs.artifact_name }}
+          name: roomwise-release-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/roomwise-output/*.zip
             ${{ runner.temp }}/roomwise-output/*.sha256
           if-no-files-found: error
           retention-days: 30
 
-  deploy-release:
-    name: deploy-release
-    needs: validate-and-package
+  # STAGE 3 - ANSIBLE SERVER CONFIGURATION
+  stage-3-ansible:
+    name: "Stage 3 - Ansible Provisioning"
+    needs: stage-2-package
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
+    runs-on: [self-hosted, linux, x64, roomwise-control]
+    environment: production
+    steps:
+      - name: Checkout project
+        uses: actions/checkout@v7
+
+      - name: Run Ansible provisioning against the Azure VM
+        env:
+          VM_IP: ${{ secrets.AZURE_VM_PUBLIC_IP }}
+          VM_USER: ${{ secrets.AZURE_VM_SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.ANSIBLE_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ANSIBLE_KNOWN_HOSTS }}
+          VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+          GRAFANA_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+          test -n "$VM_IP"
+          test -n "$VM_USER"
+          test -n "$SSH_PRIVATE_KEY"
+          test -n "$SSH_KNOWN_HOSTS"
+          test -n "$VAULT_PASSWORD"
+          test -n "$GRAFANA_PASSWORD"
+          test "${#GRAFANA_PASSWORD}" -ge 24
+
+          VENV="$RUNNER_TEMP/roomwise-ansible-venv"
+          KEY_FILE="$RUNNER_TEMP/roomwise-vm-ssh-key"
+          VAULT_FILE="$RUNNER_TEMP/roomwise-vault-password"
+          INVENTORY="$RUNNER_TEMP/roomwise-inventory.ini"
+          SSH_DIR="$HOME/.ssh"
+
+          cleanup() {
+            rm -f "$KEY_FILE" "$VAULT_FILE" "$INVENTORY"
+            rm -f ansible/group_vars/all/vault.yml
+          }
+          trap cleanup EXIT
+
+          python3 -m venv "$VENV"
+          "$VENV/bin/pip" install --disable-pip-version-check ansible-core
+
+          install -d -m 0700 "$SSH_DIR"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$SSH_DIR/known_hosts"
+          chmod 0600 "$SSH_DIR/known_hosts"
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" > "$KEY_FILE"
+          chmod 0600 "$KEY_FILE"
+
+          printf '%s\n' "$VAULT_PASSWORD" > "$VAULT_FILE"
+          chmod 0600 "$VAULT_FILE"
+
+          python3 - "$GRAFANA_PASSWORD" <<'PY'
+          import json
+          import pathlib
+          import sys
+          password = sys.argv[1]
+          pathlib.Path("ansible/group_vars/all/vault.yml").write_text(
+              "vault_grafana_admin_password: " + json.dumps(password) + "\n",
+              encoding="utf-8"
+          )
+          PY
+
+          "$VENV/bin/ansible-vault" encrypt ansible/group_vars/all/vault.yml             --vault-password-file "$VAULT_FILE"
+
+          printf '[roomwise]\nroomwise-vm ansible_host=%s ansible_user=%s ansible_ssh_private_key_file=%s ansible_python_interpreter=/usr/bin/python3\n'             "$VM_IP" "$VM_USER" "$KEY_FILE" > "$INVENTORY"
+
+          "$VENV/bin/ansible-playbook" ansible/site.yml             -i "$INVENTORY"             --vault-password-file "$VAULT_FILE"
+
+          echo "STAGE_3_ANSIBLE_SUCCESS"
+
+  # STAGE 4 - AZURE APPLICATION DEPLOYMENT
+  stage-4-deploy:
+    name: "Stage 4 - Azure Application Deployment"
+    needs:
+      - stage-2-package
+      - stage-3-ansible
     if: >-
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == 'refs/heads/main' &&
       vars.ENABLE_ROOMWISE_DEPLOYMENT == 'true'
     runs-on: ubuntu-latest
     environment: production
-    concurrency:
-      group: roomwise-production
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
     steps:
-      - name: Check out deployment script
+      - name: Checkout deployment scripts
         uses: actions/checkout@v7
-      - name: Download the validated release artifact
+
+      - name: Download validated release artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.validate-and-package.outputs.artifact_name }}
+          name: roomwise-release-${{ github.run_id }}
           path: release-artifact
-      - name: Sign in to Azure using trainer-configured OIDC
+
+      - name: Authenticate to Azure using OIDC
         uses: azure/login@v3
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
           subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
-      - name: Upload package and invoke VM deployment
+
+      - name: Upload release and invoke VM deployment
         env:
           AZURE_VM_RESOURCE_ID: ${{ secrets.AZURE_VM_RESOURCE_ID }}
           AZURE_STORAGE_ACCOUNT: ${{ secrets.AZURE_STORAGE_ACCOUNT }}
           AZURE_BLOB_CONTAINER: ${{ secrets.AZURE_BLOB_CONTAINER }}
           AZURE_VM_MI_CLIENT_ID: ${{ secrets.AZURE_VM_MI_CLIENT_ID }}
+          APP_VERSION: ${{ needs.stage-2-package.outputs.app_version }}
           ROLLBACK_TEST: ${{ inputs.rollback_rehearsal || false }}
-          APP_VERSION: ${{ needs.validate-and-package.outputs.app_version }}
         run: |
           set -Eeuo pipefail
           : > deployment-run-command.json
+
           required=(AZURE_VM_RESOURCE_ID AZURE_STORAGE_ACCOUNT AZURE_BLOB_CONTAINER AZURE_VM_MI_CLIENT_ID APP_VERSION)
           for name in "${required[@]}"; do
             if [[ -z "${!name:-}" ]]; then
@@ -132,33 +241,102 @@ jobs:
               exit 1
             fi
           done
-          SHA_SHORT="$(echo "$GITHUB_SHA" | cut -c1-12)"
-          ZIP_NAME="RoomWise-$APP_VERSION-$SHA_SHORT-$GITHUB_RUN_ID.zip"
+
+          ZIP_NAME="RoomWise-$APP_VERSION-${GITHUB_SHA:0:12}-$GITHUB_RUN_ID.zip"
           ZIP_PATH="release-artifact/$ZIP_NAME"
           CHECKSUM_PATH="$ZIP_PATH.sha256"
           test -s "$ZIP_PATH"
           test -s "$CHECKSUM_PATH"
+
           EXPECTED_SHA="$(awk 'NR == 1 {print $1}' "$CHECKSUM_PATH")"
           ACTUAL_SHA="$(sha256sum "$ZIP_PATH" | awk '{print $1}')"
           test "$EXPECTED_SHA" = "$ACTUAL_SHA"
+
           ZIP_BLOB="releases/$ZIP_NAME"
           CHECKSUM_BLOB="$ZIP_BLOB.sha256"
-          az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name "$AZURE_BLOB_CONTAINER" --name "$ZIP_BLOB" --file "$ZIP_PATH" --auth-mode login --overwrite true --only-show-errors --output none
-          az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name "$AZURE_BLOB_CONTAINER" --name "$CHECKSUM_BLOB" --file "$CHECKSUM_PATH" --auth-mode login --overwrite true --only-show-errors --output none
+
+          az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT"             --container-name "$AZURE_BLOB_CONTAINER" --name "$ZIP_BLOB"             --file "$ZIP_PATH" --auth-mode login --overwrite true             --only-show-errors --output none
+
+          az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT"             --container-name "$AZURE_BLOB_CONTAINER" --name "$CHECKSUM_BLOB"             --file "$CHECKSUM_PATH" --auth-mode login --overwrite true             --only-show-errors --output none
+
           set +e
-          az vm run-command invoke             --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "$(cat scripts/deploy-release-vm.sh)"             --parameters "$APP_VERSION" "$GITHUB_SHA" "$ZIP_BLOB" "$CHECKSUM_BLOB" "$EXPECTED_SHA" "$AZURE_STORAGE_ACCOUNT" "$AZURE_BLOB_CONTAINER" "$AZURE_VM_MI_CLIENT_ID" "$GITHUB_RUN_ID" "$ROLLBACK_TEST"             --output json > deployment-run-command.json 2>&1
+          az vm run-command invoke --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "$(cat scripts/deploy-release-vm.sh)"             --parameters "$APP_VERSION" "$GITHUB_SHA" "$ZIP_BLOB"               "$CHECKSUM_BLOB" "$EXPECTED_SHA" "$AZURE_STORAGE_ACCOUNT"               "$AZURE_BLOB_CONTAINER" "$AZURE_VM_MI_CLIENT_ID"               "$GITHUB_RUN_ID" "$ROLLBACK_TEST"             --output json > deployment-run-command.json 2>&1
           AZ_EXIT=$?
           set -e
+
           cat deployment-run-command.json
           if [[ "$AZ_EXIT" -ne 0 ]] || ! grep -q 'ROOMWISE_DEPLOY_RESULT=SUCCESS' deployment-run-command.json; then
-            echo "::error::VM deployment did not report successful post-deployment verification. Review Run Command output; a rollback rehearsal is expected to fail."
+            echo "::error::VM deployment did not report successful verification."
             exit 1
           fi
-      - name: Upload VM deployment evidence
+
+      - name: Upload deployment evidence
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: roomwise-deploy-evidence-${{ github.run_id }}
+          name: roomwise-deployment-evidence-${{ github.run_id }}
           path: deployment-run-command.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # STAGE 5 - POST-DEPLOYMENT VERIFICATION
+  stage-5-verify:
+    name: "Stage 5 - Post-Deployment Verification"
+    needs:
+      - stage-2-package
+      - stage-4-deploy
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Authenticate to Azure using OIDC
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Verify application and monitoring services
+        env:
+          AZURE_VM_RESOURCE_ID: ${{ secrets.AZURE_VM_RESOURCE_ID }}
+          EXPECTED_VERSION: ${{ needs.stage-2-package.outputs.app_version }}
+          EXPECTED_COMMIT: ${{ github.sha }}
+        run: |
+          set -Eeuo pipefail
+          az vm run-command invoke --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "
+              set -Eeuo pipefail
+
+              for service in nginx prometheus prometheus-node-exporter prometheus-blackbox-exporter grafana-server; do
+                systemctl is-active --quiet \"\$service\" || {
+                  echo \"SERVICE_FAILED=\$service\"
+                  exit 1
+                }
+                echo \"SERVICE_ACTIVE=\$service\"
+              done
+
+              curl --fail --silent http://127.0.0.1/health.json |
+                python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get(\"status\")==\"ok\" and d.get(\"application\")==\"RoomWise\"'
+
+              curl --fail --silent http://127.0.0.1/version.json |
+                python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get(\"version\")==sys.argv[1] and d.get(\"commit\")==sys.argv[2]' \"$EXPECTED_VERSION\" \"$EXPECTED_COMMIT\"
+
+              curl --fail --silent http://127.0.0.1:9090/-/ready >/dev/null
+              curl --fail --silent http://127.0.0.1:9115/-/healthy >/dev/null
+              curl --fail --silent http://127.0.0.1:3000/api/health >/dev/null
+
+              echo ROOMWISE_POST_DEPLOY_VERIFY=SUCCESS
+            " --output json > post-deployment-verification.json
+
+          cat post-deployment-verification.json
+          grep -q 'ROOMWISE_POST_DEPLOY_VERIFY=SUCCESS' post-deployment-verification.json
+
+      - name: Upload final verification evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: roomwise-final-verification-${{ github.run_id }}
+          path: post-deployment-verification.json
           if-no-files-found: ignore
           retention-days: 30
