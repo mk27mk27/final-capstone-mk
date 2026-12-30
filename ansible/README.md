@@ -8,12 +8,13 @@ The GitHub Actions workflow contains five ordered stages:
 
 1. **CI Stage 1 – Build and Test:** unit tests, JavaScript syntax checks and HTTP smoke tests.
 2. **CI Stage 2 – Build and Package:** creates an immutable ZIP release and SHA-256 checksum.
-3. **CD Stage 3 – Ansible Provisioning:** configures Nginx, Prometheus, Alertmanager, Mailpit, exporters and Grafana.\n4. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
+3. **CD Stage 3 – Ansible Provisioning:** configures Nginx, Prometheus, Alertmanager, Mailpit, exporters and Grafana.
+4. **CD Stage 4 – Azure Application Deployment:** uploads the validated package to private Azure Blob Storage and invokes the Azure VM deployment script through Azure Run Command.
 5. **CD Stage 5 – Post-Deployment Verification:** checks application health/version and monitoring services.
 
 Stage 3 runs for pushes to main or manual dispatch when repository variable ENABLE_ROOMWISE_DEPLOYMENT is true. Pull requests run Stages 1 and 2 only. Stage 4 waits for Stage 3; Stage 5 waits for Stage 4.
 
-Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch run CD Stages 3–5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 4 depends on successful Stage 2 packaging; Stage 5 depends on successful Stage 4 deployment.
+Pull requests run CI Stages 1 and 2 only. Pushes to `main` and manual workflow dispatch run CD Stages 3–5 when repository variable `ENABLE_ROOMWISE_DEPLOYMENT` is `true`. Stage 3 depends on successful Stage 2 packaging; Stage 4 depends on successful Stage 3 provisioning; Stage 5 depends on successful Stage 4 deployment.
 
 ## Manual Ansible execution from the private control VM
 
