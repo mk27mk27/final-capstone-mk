@@ -113,19 +113,24 @@
         group: www-data
         mode: "0644"
         content: '{"version":"0.0.0","commit":"bootstrap"}'
-    - name: Check whether an active release link already exists
+    - name: Check current RoomWise release link
       ansible.builtin.stat:
         path: "{{ roomwise_root }}/current"
         follow: false
       register: roomwise_current_link
-    - name: Point Nginx to bootstrap only on a brand-new VM
+    - name: Repair missing or self-referencing RoomWise link
       ansible.builtin.file:
         src: "{{ roomwise_root }}/releases/bootstrap"
         dest: "{{ roomwise_root }}/current"
         state: link
         owner: root
         group: www-data
-      when: not roomwise_current_link.stat.exists
+      when: >
+        not roomwise_current_link.stat.exists or
+        (
+          roomwise_current_link.stat.islnk | default(false) and
+          roomwise_current_link.stat.lnk_target == roomwise_root + '/current'
+        )
     - name: Configure Nginx for loopback-only application access
       ansible.builtin.template:
         src: templates/nginx-roomwise.conf.j2
