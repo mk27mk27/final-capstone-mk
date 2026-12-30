@@ -1,0 +1,62 @@
+flowchart LR
+  subgraph Client["Employee browser / private SSH client"]
+    Browser["Browser
+RoomWise UI + origin-local localStorage"]
+    Tunnel["SSH local forwards
+127.0.0.1:8080 -> VM:80
+127.0.0.1:3000 -> VM:3000"]
+    Browser --> Tunnel
+  end
+
+  subgraph Azure["Existing RG-Birlasoft17 resource group - Central India"]
+    subgraph Network["RoomWise network"]
+      VNet["VNet
+10.10.0.0/16"]
+      Subnet["Subnet
+10.10.1.0/24"]
+      NSG["NSG
+SSH TCP/22 from operator CIDR only"]
+      PIP["Standard Static Public IP"]
+      NIC["Network Interface"]
+      VNet --> Subnet --> NSG --> NIC
+      PIP --> NIC
+    end
+    subgraph VM["Ubuntu 22.04 LTS Gen2 VM - Standard_B2ls_v2 request"]
+      Nginx["Nginx
+127.0.0.1:80"]
+      Release["/var/www/roomwise/current
+versioned static site"]
+      BrowserMetrics["Blackbox Exporter
+127.0.0.1:9115"]
+      Node["Node Exporter
+127.0.0.1:9100"]
+      Prom["Prometheus
+127.0.0.1:9090"]
+      Grafana["Grafana OSS
+127.0.0.1:3000"]
+      Nginx --> Release
+      BrowserMetrics --> Nginx
+      Prom --> BrowserMetrics
+      Prom --> Node
+      Grafana --> Prom
+    end
+    MI["Terraform-created VM User-Assigned Managed Identity"]
+    Blob["Trainer-prepared private Blob container"]
+    NIC --> VM
+    Blob -->|"ZIP + SHA-256 read; trainer grants Blob Data Reader"| MI
+    MI -->|"download via Azure CLI"| VM
+  end
+
+  Terraform["Terraform on private control VM
+Central India resources + UAMI"]
+  Terraform -->|"creates network, VM and UAMI"| Network
+  Terraform --> VM
+  GH["GitHub Actions
+PR validation + package
+OIDC deploy on approved master push"]
+  OIDC["Trainer-configured Entra OIDC app + federated credential"]
+  GH -->|"OIDC trust"| OIDC
+  GH -->|"ZIP + checksum upload; VM Run Command"| Blob
+  GH -->|"trainer-authorized command"| VM
+  Tunnel --> Nginx
+  Tunnel --> Grafana
