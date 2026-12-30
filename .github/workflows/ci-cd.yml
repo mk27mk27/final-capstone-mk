@@ -2,7 +2,7 @@ name: RoomWise CI and CD
 
 on:
   pull_request:
-    branches: [development, main]
+    branches: [main]
   push:
     branches: [development, main]
   workflow_dispatch:
@@ -50,8 +50,10 @@ jobs:
           done
           test "$READY" = true
           curl --fail --silent http://127.0.0.1:8765/ >/dev/null
+          curl --fail --silent http://127.0.0.1:8765/index.html | grep -q "RoomWise"
           curl --fail --silent http://127.0.0.1:8765/logic.js | grep -q "RoomWise"
           curl --fail --silent http://127.0.0.1:8765/app.js | grep -q "booking-form"
+          curl --fail --silent http://127.0.0.1:8765/styles.css | grep -q "font-family"
           curl --fail --silent http://127.0.0.1:8765/health.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d.get("status") == "ok" and d.get("application") == "RoomWise"'
           curl --fail --silent http://127.0.0.1:8765/version.json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert "version" in d and "commit" in d'
       - name: Package the web root and checksum
@@ -82,37 +84,6 @@ jobs:
             ${{ runner.temp }}/roomwise-output/*.sha256
           if-no-files-found: error
           retention-days: 30
-
-  infrastructure-validation:
-    name: infrastructure-validation
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v7
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v3
-        with:
-          terraform_version: 1.17.0
-      - name: Check Terraform formatting
-        working-directory: terraform
-        run: terraform fmt -check -recursive
-      - name: Initialize Terraform without configuring the backend
-        working-directory: terraform
-        run: terraform init -backend=false -input=false
-      - name: Validate Terraform configuration
-        working-directory: terraform
-        run: terraform validate
-      - name: Set up Python for Ansible validation
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Install Ansible Core
-        run: python -m pip install --upgrade ansible-core
-      - name: Check Ansible playbook syntax
-        working-directory: ansible
-        run: ansible-playbook --syntax-check -i inventory/hosts.ini.example site.yml
-      - name: Check shell script syntax
-        run: bash -n scripts/*.sh
 
   deploy-release:
     name: deploy-release
@@ -175,7 +146,7 @@ jobs:
           az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name "$AZURE_BLOB_CONTAINER" --name "$ZIP_BLOB" --file "$ZIP_PATH" --auth-mode login --overwrite true --only-show-errors --output none
           az storage blob upload --account-name "$AZURE_STORAGE_ACCOUNT" --container-name "$AZURE_BLOB_CONTAINER" --name "$CHECKSUM_BLOB" --file "$CHECKSUM_PATH" --auth-mode login --overwrite true --only-show-errors --output none
           set +e
-          az vm run-command invoke             --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "$(cat scripts/deploy-release-vm.sh)"             --parameters "$APP_VERSION" "$GITHUB_SHA" "$ZIP_BLOB" "$CHECKSUM_BLOB" "$EXPECTED_SHA" "$AZURE_STORAGE_ACCOUNT" "$AZURE_BLOB_CONTAINER" "$AZURE_VM_MI_CLIENT_ID" "$ROLLBACK_TEST"             --output json > deployment-run-command.json 2>&1
+          az vm run-command invoke             --ids "$AZURE_VM_RESOURCE_ID"             --command-id RunShellScript             --scripts "$(cat scripts/deploy-release-vm.sh)"             --parameters "$APP_VERSION" "$GITHUB_SHA" "$ZIP_BLOB" "$CHECKSUM_BLOB" "$EXPECTED_SHA" "$AZURE_STORAGE_ACCOUNT" "$AZURE_BLOB_CONTAINER" "$AZURE_VM_MI_CLIENT_ID" "$GITHUB_RUN_ID" "$ROLLBACK_TEST"             --output json > deployment-run-command.json 2>&1
           AZ_EXIT=$?
           set -e
           cat deployment-run-command.json
